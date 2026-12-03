@@ -18,11 +18,12 @@ import {
   type OnlineActivityStatus,
   type OnlineUserEntry,
 } from '@/app/lib/onlinePresenceClient';
+import { getActiveCompanyDirectory } from '@/app/actions/presence';
 import {
-  getActiveCompanyDirectory,
+  getPersonInitial,
   type PresenceDepartmentKey,
   type PresenceUserProfile,
-} from '@/app/actions/presence';
+} from '@/app/lib/presenceDepartments';
 
 type OnlineUsersWidgetProps = {
   userId?: string;
@@ -41,7 +42,7 @@ type DisplayPersonEntry = PresenceUserProfile & {
   lastActiveAt?: number;
 };
 
-const DIRECTORY_SESSION_CACHE_KEY = 'crm_company_directory_v1';
+const DIRECTORY_SESSION_CACHE_KEY = 'crm_company_directory_v2';
 const DIRECTORY_SESSION_TTL_MS = 5 * 60 * 1000;
 
 function formatIdleDuration(lastActiveAt: number, nowMs: number): string {
@@ -182,11 +183,41 @@ export default function OnlineUsersWidget({
     };
   }, [isOpen]);
 
+  const directoryLookup = useMemo(() => {
+    const byUserId = new Map<string, PresenceUserProfile>();
+    const byEmpId = new Map<string, PresenceUserProfile>();
+    for (const d of directory) {
+      byUserId.set(d.userId, d);
+      const empKey = (d.employeeId || '').trim().toUpperCase();
+      if (empKey) byEmpId.set(empKey, d);
+    }
+    return { byUserId, byEmpId };
+  }, [directory]);
+
+  const enrichedOnlineUsers = useMemo<OnlineUserEntry[]>(() => {
+    if (directory.length === 0) return onlineUsers;
+    return onlineUsers.map((u) => {
+      const empKey = (u.employeeId || '').trim().toUpperCase();
+      const dirMatch =
+        directoryLookup.byUserId.get(u.userId) ||
+        (empKey ? directoryLookup.byEmpId.get(empKey) : undefined);
+      if (!dirMatch) return u;
+      return {
+        ...u,
+        nickname: dirMatch.nickname ?? u.nickname,
+        positionLabel: dirMatch.positionLabel || u.positionLabel,
+        branch: dirMatch.branch ?? u.branch,
+        deptKey: dirMatch.deptKey,
+        deptLabel: dirMatch.deptLabel,
+      };
+    });
+  }, [onlineUsers, directory.length, directoryLookup]);
+
   const offlineUsers = useMemo<DisplayPersonEntry[]>(() => {
     if (directory.length === 0) return [];
     const onlineUserIds = new Set<string>();
     const onlineEmpIds = new Set<string>();
-    for (const u of onlineUsers) {
+    for (const u of enrichedOnlineUsers) {
       onlineUserIds.add(u.userId);
       if (u.employeeId) onlineEmpIds.add(u.employeeId.trim().toUpperCase());
     }
@@ -202,7 +233,7 @@ export default function OnlineUsersWidget({
         ...d,
         displayStatus: 'offline' as const,
       }));
-  }, [directory, onlineUsers]);
+  }, [directory, enrichedOnlineUsers]);
 
   const matchesQuery = (u: PresenceUserProfile, q: string) => {
     if (!q) return true;
@@ -223,7 +254,7 @@ export default function OnlineUsersWidget({
       return offlineUsers.filter((u) => matchesQuery(u, q));
     }
 
-    return onlineUsers
+    return enrichedOnlineUsers
       .filter((u) => {
         if (statusFilter !== 'ONLINE_ALL' && u.status !== statusFilter) {
           return false;
@@ -234,7 +265,7 @@ export default function OnlineUsersWidget({
         ...u,
         displayStatus: u.status,
       }));
-  }, [onlineUsers, offlineUsers, searchQuery, statusFilter]);
+  }, [enrichedOnlineUsers, offlineUsers, searchQuery, statusFilter]);
 
   const offlineSearchMatchCount = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -532,7 +563,10 @@ export default function OnlineUsersWidget({
                                               : 'bg-slate-100 text-slate-500 border-slate-200'
                                         }`}
                                       >
-                                        {person.fullName.charAt(0)}
+                                        {getPersonInitial(
+                                          person.fullName,
+                                          person.nickname
+                                        )}
                                       </div>
                                       <span
                                         className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${

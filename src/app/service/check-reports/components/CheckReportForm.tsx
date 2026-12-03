@@ -68,6 +68,9 @@ import PowerVoltageCard from "./PowerVoltageCard";
 import PanelComponentsCard from "./PanelComponentsCard";
 import MotorMeasurementCard from "./MotorMeasurementCard";
 import ConvertToRoModal from "./ConvertToRoModal";
+import SurveySignatureBox, {
+  rememberSignatureInStorage,
+} from "@/app/sales/surveys/components/SurveySignatureBox";
 import {
   DEFAULT_PANEL_COMPONENTS,
   COMPANY_OPTIONS,
@@ -540,6 +543,16 @@ export default function CheckReportForm({
   });
   const [isApproverDropdownOpen, setIsApproverDropdownOpen] = useState(false);
   const approverDropdownRef = useRef<HTMLDivElement>(null);
+  const [inspectorSignature, setInspectorSignature] = useState<string | null>(
+    initialData?.inspectorSignature ||
+      (initialData?.diodeMeasurement as any)?.inspectorSignature ||
+      null
+  );
+  const [approverSignature, setApproverSignature] = useState<string | null>(
+    initialData?.approverSignature ||
+      (initialData?.diodeMeasurement as any)?.approverSignature ||
+      null
+  );
 
   // Form State
   const [crNumber, setCrNumber] = useState(initialData?.crNumber || "");
@@ -1949,6 +1962,8 @@ export default function CheckReportForm({
           inspectorName: inspectorName.trim(),
           approvedByName: approvedByName.trim() || undefined,
           approvedDate: approvedDate || undefined,
+          inspectorSignature: inspectorSignature || null,
+          approverSignature: approverSignature || null,
           convertedJobId: convertedJobId || undefined,
           convertedJobNumber: convertedJobNumber || undefined,
           convertedRepairOrderId: convertedRepairOrderId || undefined,
@@ -1997,6 +2012,13 @@ export default function CheckReportForm({
           });
           setIsSubmitting(false);
           return false;
+        }
+
+        if (inspectorSignature) {
+          rememberSignatureInStorage(inspectorName.trim() || "inspector", inspectorSignature);
+        }
+        if (approverSignature) {
+          rememberSignatureInStorage(approvedByName.trim() || "approver", approverSignature);
         }
 
         const createdNums = (res.data || []).map((r: any) => r.crNumber).filter(Boolean);
@@ -2054,6 +2076,8 @@ export default function CheckReportForm({
         inspectorName: inspectorName.trim(),
         approvedByName: approvedByName.trim() || undefined,
         approvedDate: approvedDate || undefined,
+        inspectorSignature: inspectorSignature || null,
+        approverSignature: approverSignature || null,
         convertedJobId: convertedJobId || undefined,
         convertedJobNumber: convertedJobNumber || undefined,
         convertedRepairOrderId: convertedRepairOrderId || undefined,
@@ -2105,6 +2129,13 @@ export default function CheckReportForm({
         });
         setIsSubmitting(false);
         return false;
+      }
+
+      if (inspectorSignature) {
+        rememberSignatureInStorage(inspectorName.trim() || "inspector", inspectorSignature);
+      }
+      if (approverSignature) {
+        rememberSignatureInStorage(approvedByName.trim() || "approver", approverSignature);
       }
 
       if (!skipRedirect) {
@@ -4235,22 +4266,32 @@ export default function CheckReportForm({
                   ผู้ลงนามและตรวจสอบ (Signatures & Review)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  ระบุชื่อช่างผู้ตรวจเช็คและหัวหน้างานผู้อนุมัติ (แบบพิมพ์ชื่อตัวบรรจง)
+                  แนบลายเซ็นช่างผู้ตรวจเช็คและหัวหน้างานผู้อนุมัติ (วาดบนหน้าจอหรืออัปโหลดรูปลายเซ็นเพื่อแสดงในรีพอร์ต)
                 </p>
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
               {/* Technician / Inspector Box */}
-              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-3">
+              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-3.5 flex flex-col">
                 <div className="font-bold text-sm text-slate-800 flex items-center gap-2">
                   <User className="w-4 h-4 text-slate-500" />
                   <span>ผู้ทำรายงาน / ช่างผู้ตรวจเช็ค (Inspector)</span>
                 </div>
 
+                <SurveySignatureBox
+                  title="ลายเซ็นผู้ทำรายงาน / ช่างผู้ตรวจเช็ค"
+                  subtitle="วาดลายเซ็นลงในช่อง หรือกดอัปโหลดรูปลายเซ็น"
+                  signerName={inspectorName || undefined}
+                  value={inspectorSignature}
+                  savedKeyName={inspectorName.trim() || "inspector"}
+                  accentColor="red"
+                  onChange={(nextSig) => setInspectorSignature(nextSig)}
+                />
+
                 <div className="relative" ref={inspectorDropdownRef}>
                   <label className="font-semibold text-slate-600 block mb-1">
-                    พิมพ์ชื่อหรือเลือกจากรายชื่อ:
+                    ชื่อผู้ลงนาม (แสดงใต้ลายเซ็นในรีพอร์ต):
                   </label>
                   <input
                     type="text"
@@ -4260,7 +4301,7 @@ export default function CheckReportForm({
                       setIsInspectorDropdownOpen(true);
                     }}
                     onFocus={() => setIsInspectorDropdownOpen(true)}
-                    placeholder="พิมพ์ชื่อช่างผู้ตรวจเช็ค..."
+                    placeholder="เลือกหรือพิมพ์ชื่อช่างผู้ตรวจเช็ค..."
                     className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500 font-bold"
                   />
 
@@ -4292,15 +4333,30 @@ export default function CheckReportForm({
               </div>
 
               {/* Approver Box */}
-              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-3">
+              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-3.5 flex flex-col">
                 <div className="font-bold text-sm text-slate-800 flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
                   <span>ผู้ตรวจสอบ / หัวหน้างาน (Approved By)</span>
                 </div>
 
+                <SurveySignatureBox
+                  title="ลายเซ็นผู้ตรวจสอบ / หัวหน้างาน"
+                  subtitle="วาดลายเซ็นลงในช่อง หรือกดอัปโหลดรูปลายเซ็น"
+                  signerName={approvedByName || undefined}
+                  value={approverSignature}
+                  savedKeyName={approvedByName.trim() || "approver"}
+                  accentColor="slate"
+                  onChange={(nextSig) => {
+                    setApproverSignature(nextSig);
+                    if (nextSig && !approvedDate) {
+                      setApprovedDate(new Date().toISOString().split("T")[0]);
+                    }
+                  }}
+                />
+
                 <div className="relative" ref={approverDropdownRef}>
                   <label className="font-semibold text-slate-600 block mb-1">
-                    พิมพ์ชื่อหรือเลือกหัวหน้างานผู้อนุมัติ:
+                    ชื่อหัวหน้างานผู้อนุมัติ (แสดงใต้ลายเซ็นในรีพอร์ต):
                   </label>
                   <input
                     type="text"
@@ -4310,7 +4366,7 @@ export default function CheckReportForm({
                       setIsApproverDropdownOpen(true);
                     }}
                     onFocus={() => setIsApproverDropdownOpen(true)}
-                    placeholder="พิมพ์ชื่อหัวหน้างาน เช่น นายบุญเลิศ เมฆลอย..."
+                    placeholder="เลือกหรือพิมพ์ชื่อหัวหน้างานผู้อนุมัติ..."
                     className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500 font-bold"
                   />
 

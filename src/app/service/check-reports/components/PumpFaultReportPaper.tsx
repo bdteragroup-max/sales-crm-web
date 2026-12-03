@@ -612,6 +612,75 @@ export default function PumpFaultReportPaper({
                 )}
               </div>
             )}
+
+          {/* Signature Block */}
+          {(() => {
+            const inspectorSig =
+              report?.inspectorSignature ||
+              (report?.diodeMeasurement as any)?.inspectorSignature ||
+              null;
+            const approverSig =
+              report?.approverSignature ||
+              (report?.diodeMeasurement as any)?.approverSignature ||
+              null;
+            const approverName =
+              report?.approvedByName ||
+              (report?.diodeMeasurement as any)?.approvedByName ||
+              report?.reportBy ||
+              "......................................................";
+            const rawApprovedDate =
+              report?.approvedDate ||
+              (report?.diodeMeasurement as any)?.approvedDate;
+            return (
+              <div className="border border-black grid grid-cols-2 text-center text-[10.5px] mt-auto pt-0 print:break-inside-avoid">
+                <div className="border-r border-black p-2.5 flex flex-col justify-between min-h-[82px]">
+                  <div className="font-bold">
+                    {isEn ? "Inspected By (Technician)" : "ผู้ทำรายงาน / ช่างผู้ตรวจเช็ค"}
+                  </div>
+                  <div className="my-auto py-0.5 flex flex-col items-center">
+                    {inspectorSig ? (
+                      <img
+                        src={inspectorSig}
+                        alt="Inspector Signature"
+                        className="h-10 max-w-[160px] object-contain mx-auto"
+                      />
+                    ) : (
+                      <div className="h-7 w-40 border-b border-dotted border-gray-400 mb-0.5" />
+                    )}
+                    <div className="font-bold mt-0.5">( {displayReporter} )</div>
+                    <div className="text-[9.5px] text-gray-700">
+                      {isEn ? "Date: " : "วันที่ "}
+                      {formatDate(report?.checkDate)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-2.5 flex flex-col justify-between min-h-[82px]">
+                  <div className="font-bold">
+                    {isEn ? "Approved By (Supervisor / Manager)" : "ผู้ตรวจสอบ / หัวหน้างาน"}
+                  </div>
+                  <div className="my-auto py-0.5 flex flex-col items-center">
+                    {approverSig ? (
+                      <img
+                        src={approverSig}
+                        alt="Approver Signature"
+                        className="h-10 max-w-[160px] object-contain mx-auto"
+                      />
+                    ) : (
+                      <div className="h-7 w-40 border-b border-dotted border-gray-400 mb-0.5" />
+                    )}
+                    <div className="font-bold mt-0.5">( {approverName} )</div>
+                    <div className="text-[9.5px] text-gray-700">
+                      {isEn ? "Date: " : "วันที่ "}
+                      {rawApprovedDate
+                        ? formatDate(rawApprovedDate)
+                        : "........ / ........ / ................"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 

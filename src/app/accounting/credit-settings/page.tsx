@@ -5,6 +5,11 @@ import { redirect } from "next/navigation";
 import Sidebar from "@/app/components/Sidebar";
 import CreditSettingsClient from "./CreditSettingsClient";
 import { getAccountingCreditSettings } from "@/app/actions/accountingCredit";
+import {
+  isHeadOfSalesAndMarketing,
+  isReadOnlyExecutive,
+  isSuperUser,
+} from "@/app/lib/roleHelper";
 
 export const dynamic = "force-dynamic";
 
@@ -18,14 +23,22 @@ export default async function AccountingCreditSettingsPage(props: {
   const user = await prisma.user.findUnique({ where: { id: payload.userId as string } });
   if (!user || !user.isActive) redirect("/");
 
-  // Role check: Accounting, Finance, Manager, Executive, Super Admin
+  // Role check: Accounting, Finance, Manager, Head/Manager of Sales & Marketing, Executive, Super Admin
   const roleStr = (user.role || "").toLowerCase();
-  const isAccounting = ["accounting", "บัญชี", "finance", "การเงิน", "ผู้จัดการ", "manager"].some((r) =>
+  const isStrictlyAccounting = ["accounting", "บัญชี", "finance", "การเงิน"].some((r) =>
     roleStr.includes(r)
   );
-  const isExecutive = ["ผู้บริหาร", "executive", "super_admin"].some((r) => roleStr.includes(r));
+  const isAllowedManager =
+    isHeadOfSalesAndMarketing(user.role) ||
+    ["ผู้จัดการ", "manager"].some((r) => roleStr.includes(r));
+  const isExecutiveOrAdmin =
+    isReadOnlyExecutive(user.role) || isSuperUser(user.role);
 
-  if (!isAccounting && !isExecutive) redirect("/dashboard");
+  if (!isStrictlyAccounting && !isAllowedManager && !isExecutiveOrAdmin) {
+    redirect("/dashboard");
+  }
+
+  const canAccessAccountingDashboard = isStrictlyAccounting || isExecutiveOrAdmin;
 
   const sp = await props.searchParams;
   const searchParam = typeof sp?.q === "string" ? sp.q : "";
@@ -39,7 +52,7 @@ export default async function AccountingCreditSettingsPage(props: {
       <Sidebar
         activeRoute="/accounting/credit-settings"
         userFullName={user.fullName}
-        userId={user.id}
+        userId={user.employeeId || user.id}
         userRole={user.role}
       />
       <main className="flex-1 flex flex-col overflow-y-auto bg-[#fafbfc] p-4 sm:p-5 lg:p-6">
@@ -48,6 +61,7 @@ export default async function AccountingCreditSettingsPage(props: {
           initialSummary={JSON.parse(JSON.stringify(summary))}
           initialSearch={searchParam}
           initialCustomerParam={customerParam}
+          canAccessAccountingDashboard={canAccessAccountingDashboard}
         />
       </main>
     </div>

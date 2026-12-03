@@ -4,156 +4,26 @@ import prisma from '@/app/lib/db';
 import { teraDb } from '@/app/lib/teraDb';
 import { getUser } from '@/app/lib/dal';
 import {
-  isSuperUser,
-  isReadOnlyExecutive,
-  isHeadOfSalesAndMarketing,
-  isTransportStaff,
-} from '@/app/lib/roleHelper';
-
-export type PresenceDepartmentKey =
-  | 'EXEC_ADMIN'
-  | 'SALES'
-  | 'MARKETING'
-  | 'PROJECT'
-  | 'SERVICE_TECH'
-  | 'PRODUCTION'
-  | 'SUPPLY_LOGISTICS'
-  | 'ACCOUNTING'
-  | 'BD'
-  | 'OTHER';
-
-export interface PresenceUserProfile {
-  userId: string;
-  employeeId: string;
-  fullName: string;
-  nickname: string | null;
-  role: string;
-  positionLabel: string;
-  branch: string | null;
-  deptKey: PresenceDepartmentKey;
-  deptLabel: string;
-}
+  resolvePresenceDepartment,
+  type PresenceUserProfile,
+} from '@/app/lib/presenceDepartments';
 
 const PROFILE_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const DIRECTORY_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 const globalPresenceProfileCache = globalThis as typeof globalThis & {
-  __crmPresenceProfileMap?: Map<string, { data: PresenceUserProfile; expiresAt: number }>;
-  __crmPresenceDirectoryCache?: { data: PresenceUserProfile[]; expiresAt: number };
+  __crmPresenceProfileMapV2?: Map<
+    string,
+    { data: PresenceUserProfile; expiresAt: number }
+  >;
+  __crmPresenceDirectoryCacheV2?: {
+    data: PresenceUserProfile[];
+    expiresAt: number;
+  };
 };
 
-function resolveDepartmentCategory(params: {
-  role: string;
-  hrDept: string;
-  hrTitle: string;
-  crmDept: string;
-}): { deptKey: PresenceDepartmentKey; deptLabel: string } {
-  const { role, hrDept, hrTitle, crmDept } = params;
-  const combined = `${role} ${hrDept} ${hrTitle} ${crmDept}`.toLowerCase();
-
-  if (
-    isSuperUser(role) ||
-    isReadOnlyExecutive(role) ||
-    isHeadOfSalesAndMarketing(role)
-  ) {
-    return { deptKey: 'EXEC_ADMIN', deptLabel: 'ผู้บริหาร & แอดมิน' };
-  }
-
-  if (['marketing', 'การตลาด'].some((k) => combined.includes(k))) {
-    return { deptKey: 'MARKETING', deptLabel: 'การตลาด (Marketing)' };
-  }
-
-  if (
-    ['business development', 'พัฒนาธุรกิจ', 'bd intern'].some((k) =>
-      combined.includes(k)
-    ) ||
-    /\bbd\b/i.test(combined)
-  ) {
-    return { deptKey: 'BD', deptLabel: 'พัฒนาธุรกิจ (BD)' };
-  }
-
-  if (
-    ['accounting', 'บัญชี', 'finance', 'การเงิน'].some((k) =>
-      combined.includes(k)
-    )
-  ) {
-    return { deptKey: 'ACCOUNTING', deptLabel: 'บัญชี & การเงิน' };
-  }
-
-  if (
-    isTransportStaff(role) ||
-    [
-      'warehouse',
-      'คลังสินค้า',
-      'store',
-      'สโตร์',
-      'purchasing',
-      'purchase',
-      'procurement',
-      'จัดซื้อ',
-      'logistics',
-      'ขนส่ง',
-      'จัดส่ง',
-      'driver',
-    ].some((k) => combined.includes(k))
-  ) {
-    return {
-      deptKey: 'SUPPLY_LOGISTICS',
-      deptLabel: 'สโตร์ / จัดซื้อ / ขนส่ง',
-    };
-  }
-
-  if (
-    ['production', 'ฝ่ายผลิต', 'ช่างประกอบ', 'ช่างตู้'].some((k) =>
-      combined.includes(k)
-    ) ||
-    hrDept.includes('ผลิต')
-  ) {
-    return { deptKey: 'PRODUCTION', deptLabel: 'ฝ่ายผลิต (Production)' };
-  }
-
-  if (
-    ['project', 'โครงการ', 'โปรเจค', 'โปรเจกต์', 'engineering'].some((k) =>
-      combined.includes(k)
-    )
-  ) {
-    return { deptKey: 'PROJECT', deptLabel: 'โครงการ & วิศวกรรม' };
-  }
-
-  if (
-    [
-      'service',
-      'บริการ',
-      'ซ่อม',
-      'เซอร์วิส',
-      'technician',
-      'ช่าง',
-    ].some((k) => combined.includes(k))
-  ) {
-    return { deptKey: 'SERVICE_TECH', deptLabel: 'บริการ & ช่างเทคนิค' };
-  }
-
-  if (
-    [
-      'sales',
-      'sale',
-      'ขาย',
-      'เซลส์',
-      'เซลล์',
-      'telesales',
-      'เทเลเซลส์',
-      'solar',
-      'automation',
-    ].some((k) => combined.includes(k))
-  ) {
-    return { deptKey: 'SALES', deptLabel: 'ฝ่ายขาย (Sales)' };
-  }
-
-  if (role.toLowerCase() === 'admin' || role === 'แอดมิน') {
-    return { deptKey: 'EXEC_ADMIN', deptLabel: 'ผู้บริหาร & แอดมิน' };
-  }
-
-  return { deptKey: 'OTHER', deptLabel: hrDept || crmDept || 'แผนกอื่นๆ' };
+function normalizePersonNameKey(name: string | null | undefined): string {
+  return (name || '').replace(/\s+/g, '').trim().toLowerCase();
 }
 
 export async function getMyPresenceProfile(): Promise<PresenceUserProfile | null> {
@@ -161,12 +31,12 @@ export async function getMyPresenceProfile(): Promise<PresenceUserProfile | null
     const sessionUser = await getUser();
     if (!sessionUser || !sessionUser.isActive) return null;
 
-    if (!globalPresenceProfileCache.__crmPresenceProfileMap) {
-      globalPresenceProfileCache.__crmPresenceProfileMap = new Map();
+    if (!globalPresenceProfileCache.__crmPresenceProfileMapV2) {
+      globalPresenceProfileCache.__crmPresenceProfileMapV2 = new Map();
     }
 
     const now = Date.now();
-    const cached = globalPresenceProfileCache.__crmPresenceProfileMap.get(
+    const cached = globalPresenceProfileCache.__crmPresenceProfileMapV2.get(
       sessionUser.id
     );
     if (cached && cached.expiresAt > now) {
@@ -218,30 +88,30 @@ export async function getMyPresenceProfile(): Promise<PresenceUserProfile | null
     const hrDept = hrEmp?.departments?.name?.trim() || '';
     const hrTitle = hrEmp?.job_positions?.title?.trim() || '';
     const crmDept = crmUser.employeeSale?.department?.trim() || '';
+    const crmPos = crmUser.position?.trim() || '';
+    const salePos = crmUser.employeeSale?.position?.trim() || '';
     const nickname =
       hrEmp?.nickname?.trim() || crmUser.employeeSale?.nickname?.trim() || null;
     const branch =
       crmUser.employeeSale?.branch?.trim() || hrEmp?.branch_id?.trim() || null;
 
-    const { deptKey, deptLabel } = resolveDepartmentCategory({
+    const { deptKey, deptLabel } = resolvePresenceDepartment({
       role: crmUser.role || '',
-      hrDept,
+      crmPos,
+      salePos,
       hrTitle,
+      hrDept,
       crmDept,
     });
 
     const positionLabel =
-      hrTitle ||
-      crmUser.position?.trim() ||
-      crmUser.employeeSale?.position?.trim() ||
-      crmUser.role ||
-      'พนักงาน';
+      hrTitle || salePos || crmPos || crmUser.role || 'พนักงาน';
 
     const profile: PresenceUserProfile = {
       userId: crmUser.id,
       employeeId: crmUser.employeeId || '',
       fullName: crmUser.fullName,
-      nickname,
+      nickname: nickname === '-' ? null : nickname,
       role: crmUser.role,
       positionLabel,
       branch,
@@ -249,7 +119,7 @@ export async function getMyPresenceProfile(): Promise<PresenceUserProfile | null
       deptLabel,
     };
 
-    globalPresenceProfileCache.__crmPresenceProfileMap.set(sessionUser.id, {
+    globalPresenceProfileCache.__crmPresenceProfileMapV2.set(sessionUser.id, {
       data: profile,
       expiresAt: now + PROFILE_CACHE_TTL_MS,
     });
@@ -267,7 +137,7 @@ export async function getActiveCompanyDirectory(): Promise<PresenceUserProfile[]
     if (!sessionUser || !sessionUser.isActive) return [];
 
     const now = Date.now();
-    const cached = globalPresenceProfileCache.__crmPresenceDirectoryCache;
+    const cached = globalPresenceProfileCache.__crmPresenceDirectoryCacheV2;
     if (cached && cached.expiresAt > now) {
       return cached.data;
     }
@@ -307,10 +177,7 @@ export async function getActiveCompanyDirectory(): Promise<PresenceUserProfile[]
         .catch(() => []),
     ]);
 
-    const hrByEmpId = new Map<
-      string,
-      (typeof hrEmployees)[number]
-    >();
+    const hrByEmpId = new Map<string, (typeof hrEmployees)[number]>();
     for (const h of hrEmployees) {
       if (h.emp_id) {
         hrByEmpId.set(h.emp_id.trim().toUpperCase(), h);
@@ -319,34 +186,40 @@ export async function getActiveCompanyDirectory(): Promise<PresenceUserProfile[]
 
     const directory: PresenceUserProfile[] = [];
     const seenEmpIds = new Set<string>();
+    const seenNormalizedNames = new Set<string>();
 
     for (const u of crmUsers) {
+      if (u.fullName.trim() === 'ระบบ ทดสอบ') continue;
+
       const empKey = (u.employeeId || '').trim().toUpperCase();
-      // If HR DB loaded and employee exists in HR DB as resigned (missing from active hrByEmpId), skip only if they had an emp_id that isn't a system account
       const hrEmp = empKey ? hrByEmpId.get(empKey) : undefined;
       if (empKey) seenEmpIds.add(empKey);
+
+      const normName = normalizePersonNameKey(u.fullName);
+      if (normName) seenNormalizedNames.add(normName);
 
       const hrDept = hrEmp?.departments?.name?.trim() || '';
       const hrTitle = hrEmp?.job_positions?.title?.trim() || '';
       const crmDept = u.employeeSale?.department?.trim() || '';
-      const nickname =
+      const crmPos = u.position?.trim() || '';
+      const salePos = u.employeeSale?.position?.trim() || '';
+      const rawNick =
         hrEmp?.nickname?.trim() || u.employeeSale?.nickname?.trim() || null;
+      const nickname = rawNick === '-' ? null : rawNick;
       const branch =
         u.employeeSale?.branch?.trim() || hrEmp?.branch_id?.trim() || null;
 
-      const { deptKey, deptLabel } = resolveDepartmentCategory({
+      const { deptKey, deptLabel } = resolvePresenceDepartment({
         role: u.role || '',
-        hrDept,
+        crmPos,
+        salePos,
         hrTitle,
+        hrDept,
         crmDept,
       });
 
       const positionLabel =
-        hrTitle ||
-        u.position?.trim() ||
-        u.employeeSale?.position?.trim() ||
-        u.role ||
-        'พนักงาน';
+        hrTitle || salePos || crmPos || u.role || 'พนักงาน';
 
       directory.push({
         userId: u.id,
@@ -362,24 +235,31 @@ export async function getActiveCompanyDirectory(): Promise<PresenceUserProfile[]
     }
 
     // Also include active HR employees who have never logged into CRM yet
+    // (skipping multi-entity payroll duplicates of the same person)
     for (const h of hrEmployees) {
       const empKey = (h.emp_id || '').trim().toUpperCase();
       if (!empKey || seenEmpIds.has(empKey)) continue;
 
+      const normName = normalizePersonNameKey(h.name);
+      if (normName && seenNormalizedNames.has(normName)) continue;
+
+      seenEmpIds.add(empKey);
+      if (normName) seenNormalizedNames.add(normName);
+
       const hrDept = h.departments?.name?.trim() || '';
       const hrTitle = h.job_positions?.title?.trim() || '';
-      const { deptKey, deptLabel } = resolveDepartmentCategory({
+      const rawNick = h.nickname?.trim() || null;
+      const { deptKey, deptLabel } = resolvePresenceDepartment({
         role: hrTitle || hrDept,
-        hrDept,
         hrTitle,
-        crmDept: '',
+        hrDept,
       });
 
       directory.push({
         userId: `hr:${empKey}`,
         employeeId: h.emp_id.trim(),
         fullName: h.name,
-        nickname: h.nickname?.trim() || null,
+        nickname: rawNick === '-' ? null : rawNick,
         role: hrTitle || hrDept || 'พนักงาน',
         positionLabel: hrTitle || hrDept || 'พนักงาน',
         branch: h.branch_id?.trim() || null,
@@ -390,7 +270,7 @@ export async function getActiveCompanyDirectory(): Promise<PresenceUserProfile[]
 
     directory.sort((a, b) => a.fullName.localeCompare(b.fullName, 'th'));
 
-    globalPresenceProfileCache.__crmPresenceDirectoryCache = {
+    globalPresenceProfileCache.__crmPresenceDirectoryCacheV2 = {
       data: directory,
       expiresAt: now + DIRECTORY_CACHE_TTL_MS,
     };

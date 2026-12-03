@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_REPORT_TITLE,
+  REPORT_MONITORING_OFFLINE_REASON_ELEMENT_ID,
   REPORT_OVERALL_REMARK_ELEMENT_ID,
   canEditSolarCleaningRole,
   canManageSolarCleaningRecord,
@@ -28,6 +29,7 @@ import {
   createEmptyWorkItems,
   findMissingReportPhotoNotes,
   getSolarCleaningStatusMeta,
+  isMonitoringOfflineReasonMissing,
   isOverallRemarkMissing,
   normalizeReportData,
   normalizeWorkItems,
@@ -199,13 +201,20 @@ export default function SolarCleaningFormClient({
       nextStatus === 'Completed';
     if (requiresAllRemarks) {
       const missingPhotoNotes = findMissingReportPhotoNotes(reportData);
+      const missingMonitoringOffline = isMonitoringOfflineReasonMissing(reportData);
       const missingOverallRemark = isOverallRemarkMissing(reportData);
-      if (missingPhotoNotes.length > 0 || missingOverallRemark) {
+      if (missingPhotoNotes.length > 0 || missingMonitoringOffline || missingOverallRemark) {
         setShowRemarkErrors(true);
         setActiveStep('report');
 
         let scrollTargetId = REPORT_OVERALL_REMARK_ELEMENT_ID;
-        if (missingPhotoNotes.length > 0) {
+        if (missingMonitoringOffline) {
+          scrollTargetId = REPORT_MONITORING_OFFLINE_REASON_ELEMENT_ID;
+          setFeedback({
+            type: 'error',
+            text: 'กรุณาระบุสาเหตุที่ระบบ Monitoring ออฟไลน์ ก่อนบันทึก',
+          });
+        } else if (missingPhotoNotes.length > 0) {
           scrollTargetId = missingPhotoNotes[0].id;
           const previewLabels = missingPhotoNotes
             .slice(0, 3)
@@ -230,10 +239,7 @@ export default function SolarCleaningFormClient({
         setTimeout(() => {
           const targetEl = document.getElementById(scrollTargetId);
           targetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          if (
-            scrollTargetId === REPORT_OVERALL_REMARK_ELEMENT_ID &&
-            targetEl instanceof HTMLTextAreaElement
-          ) {
+          if (targetEl instanceof HTMLTextAreaElement) {
             targetEl.focus({ preventScroll: true });
           }
         }, 60);
@@ -587,9 +593,13 @@ export default function SolarCleaningFormClient({
       ) : (
         <SolarCleaningReportStep
           reportTitle={reportTitle}
+          inspectionDate={precheck.inspectionDate}
           reportDate={reportDate}
           overallResult={overallResult}
           reportData={reportData}
+          onInspectionDateChange={(iso) =>
+            setPrecheck((prev) => ({ ...prev, inspectionDate: iso }))
+          }
           onMetaChange={(patch) => {
             if (patch.reportTitle !== undefined) setReportTitle(patch.reportTitle);
             if (patch.reportDate !== undefined) setReportDate(patch.reportDate);

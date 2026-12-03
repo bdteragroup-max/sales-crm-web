@@ -616,37 +616,67 @@ export default function CheckListRepairPaper({
           </div>
 
           {/* Signature Block matching company standard */}
-          <div className="border-2 border-black grid grid-cols-2 text-center text-[10px] mt-2 mb-1 print:break-inside-avoid">
-            <div className="border-r-2 border-black p-1.5 flex flex-col justify-between min-h-[64px]">
-              <div className="font-bold text-[10px]">
-                {isEn ? "Inspected By (Technician)" : "ผู้ทำรายงาน / ช่างผู้ตรวจเช็ค"}
-              </div>
-              <div className="my-auto py-0.5">
-                <div className="font-bold text-[10.5px]">
-                  ( {displayInspector} )
+          {(() => {
+            const inspectorSig =
+              report?.inspectorSignature ||
+              (report?.diodeMeasurement as any)?.inspectorSignature ||
+              null;
+            const approverSig =
+              report?.approverSignature ||
+              (report?.diodeMeasurement as any)?.approverSignature ||
+              null;
+            return (
+              <div className="border-2 border-black grid grid-cols-2 text-center text-[10px] mt-2 mb-1 print:break-inside-avoid">
+                <div className="border-r-2 border-black p-1.5 flex flex-col justify-between min-h-[76px]">
+                  <div className="font-bold text-[10px]">
+                    {isEn ? "Inspected By (Technician)" : "ผู้ทำรายงาน / ช่างผู้ตรวจเช็ค"}
+                  </div>
+                  <div className="my-auto py-0.5 flex flex-col items-center">
+                    {inspectorSig ? (
+                      <img
+                        src={inspectorSig}
+                        alt="Inspector Signature"
+                        className="h-9 max-w-[150px] object-contain mx-auto"
+                      />
+                    ) : (
+                      <div className="h-7 w-40 border-b border-dotted border-gray-400 mb-0.5" />
+                    )}
+                    <div className="font-bold text-[10px] mt-0.5">
+                      ( {displayInspector} )
+                    </div>
+                    <div className="text-[9px] mt-0.5 text-gray-700">
+                      {isEn ? "Date: " : "วันที่ "}
+                      {checkDateStr}
+                    </div>
+                  </div>
                 </div>
-                <div className="text-[9px] mt-0.5 text-gray-700">
-                  {isEn ? "Date: " : "วันที่ "}
-                  {checkDateStr}
-                </div>
-              </div>
-            </div>
 
-            <div className="p-1.5 flex flex-col justify-between min-h-[64px]">
-              <div className="font-bold text-[10px]">
-                {isEn ? "Approved By (Engineer / Supervisor)" : "ผู้ตรวจสอบ / หัวหน้างาน"}
-              </div>
-              <div className="my-auto py-0.5">
-                <div className="font-bold text-[10.5px]">
-                  ( {displayApprover} )
+                <div className="p-1.5 flex flex-col justify-between min-h-[76px]">
+                  <div className="font-bold text-[10px]">
+                    {isEn ? "Approved By (Engineer / Supervisor)" : "ผู้ตรวจสอบ / หัวหน้างาน"}
+                  </div>
+                  <div className="my-auto py-0.5 flex flex-col items-center">
+                    {approverSig ? (
+                      <img
+                        src={approverSig}
+                        alt="Approver Signature"
+                        className="h-9 max-w-[150px] object-contain mx-auto"
+                      />
+                    ) : (
+                      <div className="h-7 w-40 border-b border-dotted border-gray-400 mb-0.5" />
+                    )}
+                    <div className="font-bold text-[10px] mt-0.5">
+                      ( {displayApprover} )
+                    </div>
+                    <div className="text-[9px] mt-0.5 text-gray-700">
+                      {isEn ? "Date: " : "วันที่ "}
+                      {approvedDateStr}
+                    </div>
+                  </div>
                 </div>
-                <div className="text-[9px] mt-0.5 text-gray-700">
-                  {isEn ? "Date: " : "วันที่ "}
-                  {approvedDateStr}
-                </div>
               </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Footer info Sheet 1 */}
           <div className="border-t border-gray-300 pt-1 text-[9px] print:text-[8px] text-gray-500 flex justify-between items-center">

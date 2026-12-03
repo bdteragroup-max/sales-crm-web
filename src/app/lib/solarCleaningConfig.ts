@@ -138,6 +138,95 @@ export interface ThermoScanSection {
   checkpoints: ThermoCheckpointEntry[];
 }
 
+export type MonitoringConnectionStatus = 'ONLINE' | 'OFFLINE';
+
+export interface MonitoringSection {
+  status: MonitoringConnectionStatus;
+  offlineReason: string;
+  photos: string[];
+  photoNotes?: string[];
+  remark: string;
+}
+
+export type ReportSectionKey =
+  | 'cleaning'
+  | 'visualInspection'
+  | 'acVoltage'
+  | 'dcVoltage'
+  | 'dcCurrent'
+  | 'thermoScan'
+  | 'monitoring'
+  | 'systemTestSummary';
+
+export const REPORT_SECTION_ORDER: ReportSectionKey[] = [
+  'cleaning',
+  'visualInspection',
+  'acVoltage',
+  'dcVoltage',
+  'dcCurrent',
+  'thermoScan',
+  'monitoring',
+  'systemTestSummary',
+];
+
+export const REPORT_SECTION_META: Record<
+  ReportSectionKey,
+  { label: string; shortLabel: string; thDesc: string }
+> = {
+  cleaning: {
+    label: 'Cleaning PV Solar',
+    shortLabel: 'Cleaning PV Solar',
+    thDesc: 'ภาพถ่ายการล้างทำความสะอาดแผงโซลาร์',
+  },
+  visualInspection: {
+    label: 'Visual Inspection',
+    shortLabel: 'Visual Inspection',
+    thDesc: 'ตรวจสอบสภาพโดยรวมของอุปกรณ์ในระบบไฟฟ้า',
+  },
+  acVoltage: {
+    label: 'AC Voltage System',
+    shortLabel: 'AC Voltage',
+    thDesc: 'ตรวจวัดค่าแรงดันไฟฟ้า AC Output',
+  },
+  dcVoltage: {
+    label: 'DC Voltage System',
+    shortLabel: 'DC Voltage',
+    thDesc: 'ตรวจวัดแรงดันไฟฟ้า DC Input',
+  },
+  dcCurrent: {
+    label: 'DC Current System',
+    shortLabel: 'DC Current',
+    thDesc: 'ตรวจวัดกระแสไฟฟ้า DC Input',
+  },
+  thermoScan: {
+    label: 'Thermo Scan Check',
+    shortLabel: 'Thermo Scan',
+    thDesc: 'ตรวจเช็คภาพความร้อนอุปกรณ์ไฟฟ้า',
+  },
+  monitoring: {
+    label: 'Monitoring',
+    shortLabel: 'Monitoring',
+    thDesc: 'ตรวจสอบระบบติดตามการทำงานและการเชื่อมต่อออนไลน์',
+  },
+  systemTestSummary: {
+    label: 'System test results',
+    shortLabel: 'System Test Results',
+    thDesc: 'สรุปผลการตรวจสอบระบบโดยรวม',
+  },
+};
+
+export interface CustomReportSection {
+  id: string;
+  title: string;
+  subtitle: string;
+  hasStatus: boolean;
+  status: InspectionPassStatus;
+  description: string;
+  photos: string[];
+  photoNotes?: string[];
+  remark: string;
+}
+
 export type ElectricalCheckMode = 'BOTH' | 'AC' | 'DC';
 
 export function resolveElectricalChecks(mode?: ElectricalCheckMode | string | null): {
@@ -219,6 +308,7 @@ export interface SolarCleaningReportData {
   coverSubtitle: string;
   electricalCheckMode?: ElectricalCheckMode;
   managerSignMode?: ManagerSignMode;
+  enabledSections?: Record<ReportSectionKey, boolean>;
   cleaningBefore: PhotoNoteSection;
   cleaningDuring: PhotoNoteSection;
   cleaningAfter: PhotoNoteSection;
@@ -227,6 +317,8 @@ export interface SolarCleaningReportData {
   dcVoltageSystems: DcChannelInverterEntry[];
   dcCurrentSystems: DcChannelInverterEntry[];
   thermoScan: ThermoScanSection;
+  monitoring: MonitoringSection;
+  customSections?: CustomReportSection[];
   overallRemark: string;
 }
 
@@ -368,6 +460,107 @@ export function createDefaultThermoCheckpoint(title = 'AC BOX'): ThermoCheckpoin
   };
 }
 
+export function createDefaultCustomSection(index = 1): CustomReportSection {
+  return {
+    id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: `หัวข้อตรวจสอบเพิ่มเติม #${index}`,
+    subtitle: 'รายละเอียดผลการตรวจสอบ',
+    hasStatus: true,
+    status: 'PASS',
+    description: '',
+    photos: [],
+    photoNotes: [],
+    remark: '',
+  };
+}
+
+export function createDefaultEnabledSections(
+  electricalCheckMode?: ElectricalCheckMode | string | null
+): Record<ReportSectionKey, boolean> {
+  const { includeAc, includeDc } = resolveElectricalChecks(electricalCheckMode);
+  return {
+    cleaning: true,
+    visualInspection: true,
+    acVoltage: includeAc,
+    dcVoltage: includeDc,
+    dcCurrent: includeDc,
+    thermoScan: true,
+    monitoring: true,
+    systemTestSummary: true,
+  };
+}
+
+export function resolveEnabledReportSections(
+  reportData?: Partial<SolarCleaningReportData> | null
+): Record<ReportSectionKey, boolean> {
+  const fallback = createDefaultEnabledSections(reportData?.electricalCheckMode);
+  const raw = reportData?.enabledSections;
+  if (!raw || typeof raw !== 'object') return fallback;
+  const rawObj = raw as Partial<Record<ReportSectionKey, unknown>>;
+  const result = { ...fallback };
+  for (const key of REPORT_SECTION_ORDER) {
+    if (typeof rawObj[key] === 'boolean') {
+      result[key] = rawObj[key] as boolean;
+    }
+  }
+  return result;
+}
+
+export interface ComputedReportSectionNumbers {
+  cleaning: number;
+  visualInspection: number;
+  acVoltage: number;
+  dcVoltage: number;
+  dcCurrent: number;
+  thermoScan: number;
+  monitoring: number;
+  customById: Record<string, number>;
+  systemTestSummary: number;
+  totalActiveCount: number;
+}
+
+/**
+ * Dynamically assigns sequential 1..N section numbers across all enabled standard
+ * sections and custom sections so Form UI, Validation, and PDF always match.
+ */
+export function computeReportSectionNumbers(
+  reportData?: Partial<SolarCleaningReportData> | null
+): ComputedReportSectionNumbers {
+  const enabled = resolveEnabledReportSections(reportData);
+  const customList = Array.isArray(reportData?.customSections) ? reportData!.customSections! : [];
+  let seq = 1;
+  const customById: Record<string, number> = {};
+
+  const cleaning = enabled.cleaning ? seq++ : 0;
+  const visualInspection = enabled.visualInspection ? seq++ : 0;
+  const acVoltage = enabled.acVoltage ? seq++ : 0;
+  const dcVoltage = enabled.dcVoltage ? seq++ : 0;
+  const dcCurrent = enabled.dcCurrent ? seq++ : 0;
+  const thermoScan = enabled.thermoScan ? seq++ : 0;
+  const monitoring = enabled.monitoring ? seq++ : 0;
+
+  for (const cs of customList) {
+    if (cs && cs.id) {
+      customById[cs.id] = seq++;
+    }
+  }
+
+  const systemTestSummary = enabled.systemTestSummary ? seq++ : 0;
+
+  return {
+    cleaning,
+    visualInspection,
+    acVoltage,
+    dcVoltage,
+    dcCurrent,
+    thermoScan,
+    monitoring,
+    customById,
+    systemTestSummary,
+    totalActiveCount: seq - 1,
+  };
+}
+
 export const DEFAULT_VISUAL_CHECK_ITEMS: VisualCheckTableItem[] = [
   { no: '1.1', label: 'SOLAR INVERTER จำนวน ... ตัว', wiringStatus: 'NORMAL', cabinetStatus: 'NORMAL' },
   { no: '1.2', label: 'AC BOX จำนวน ... ใบ', wiringStatus: 'NORMAL', cabinetStatus: 'NORMAL' },
@@ -382,6 +575,7 @@ export function createDefaultReportData(): SolarCleaningReportData {
     coverSubtitle: 'PROJECT: SOLAR ROOFTOP',
     electricalCheckMode: 'BOTH',
     managerSignMode: 'BOTH',
+    enabledSections: createDefaultEnabledSections('BOTH'),
     cleaningBefore: { photos: [], photoNotes: [], remark: '' },
     cleaningDuring: { photos: [], photoNotes: [], remark: '' },
     cleaningAfter: { photos: [], photoNotes: [], remark: '' },
@@ -406,6 +600,14 @@ export function createDefaultReportData(): SolarCleaningReportData {
       cameraModel: DEFAULT_THERMO_CAMERA,
       checkpoints: [createDefaultThermoCheckpoint('AC BOX')],
     },
+    monitoring: {
+      status: 'ONLINE',
+      offlineReason: '',
+      photos: [],
+      photoNotes: [],
+      remark: '',
+    },
+    customSections: [],
     overallRemark: '',
   };
 }
@@ -571,22 +773,62 @@ export function normalizeReportData(raw: unknown): SolarCleaningReportData {
         })
       : base.visualInspection.visualCheckItems || DEFAULT_VISUAL_CHECK_ITEMS.map((i) => ({ ...i }));
 
+  const monObj =
+    obj.monitoring && typeof obj.monitoring === 'object'
+      ? (obj.monitoring as Record<string, unknown>)
+      : {};
+  const monMedia = normalizePhotosWithNotes(monObj.photos, monObj.photoNotes);
+  const monStatus: MonitoringConnectionStatus =
+    String(monObj.status || '').toUpperCase().trim() === 'OFFLINE' ? 'OFFLINE' : 'ONLINE';
+
+  const resolvedElecMode = resolveElectricalChecks(
+    typeof obj.electricalCheckMode === 'string' ? obj.electricalCheckMode : undefined
+  ).mode;
+  const enabledSections = resolveEnabledReportSections({
+    electricalCheckMode: resolvedElecMode,
+    enabledSections:
+      obj.enabledSections && typeof obj.enabledSections === 'object'
+        ? (obj.enabledSections as Record<ReportSectionKey, boolean>)
+        : undefined,
+  });
+
+  const customRaw = Array.isArray(obj.customSections) ? obj.customSections : [];
+  const customSections: CustomReportSection[] = customRaw.map((rawSec, idx) => {
+    const cs = rawSec && typeof rawSec === 'object' ? (rawSec as Record<string, unknown>) : {};
+    const media = normalizePhotosWithNotes(cs.photos, cs.photoNotes);
+    return {
+      id:
+        typeof cs.id === 'string' && cs.id.trim()
+          ? cs.id.trim()
+          : `custom-${idx + 1}`,
+      title: typeof cs.title === 'string' ? cs.title : `หัวข้อตรวจสอบเพิ่มเติม #${idx + 1}`,
+      subtitle: typeof cs.subtitle === 'string' ? cs.subtitle : '',
+      hasStatus: typeof cs.hasStatus === 'boolean' ? cs.hasStatus : true,
+      status: normalizePassStatus(cs.status),
+      description: typeof cs.description === 'string' ? cs.description : '',
+      photos: media.photos,
+      photoNotes: media.photoNotes,
+      remark: typeof cs.remark === 'string' ? cs.remark : '',
+    };
+  });
+
   return {
     coverSubtitle:
       typeof obj.coverSubtitle === 'string' && obj.coverSubtitle.trim()
         ? obj.coverSubtitle
         : base.coverSubtitle,
-    electricalCheckMode: resolveElectricalChecks(
-      typeof obj.electricalCheckMode === 'string' ? obj.electricalCheckMode : undefined
-    ).mode,
+    electricalCheckMode: resolvedElecMode,
     managerSignMode: resolveManagerSignConfig(
       typeof obj.managerSignMode === 'string' ? obj.managerSignMode : undefined
     ).mode,
+    enabledSections,
     cleaningBefore: parsePhotoNote(obj.cleaningBefore),
     cleaningDuring: parsePhotoNote(obj.cleaningDuring),
     cleaningAfter: parsePhotoNote(obj.cleaningAfter),
     visualInspection: {
-      equipmentList: equipmentRaw.length > 0 ? equipmentRaw : base.visualInspection.equipmentList,
+      equipmentList: Array.isArray(viObj.equipmentList)
+        ? equipmentRaw
+        : base.visualInspection.equipmentList,
       visualCheckItems,
       photos: viMedia.photos,
       photoNotes: viMedia.photoNotes,
@@ -607,6 +849,14 @@ export function normalizeReportData(raw: unknown): SolarCleaningReportData {
           : base.thermoScan.cameraModel,
       checkpoints,
     },
+    monitoring: {
+      status: monStatus,
+      offlineReason: typeof monObj.offlineReason === 'string' ? monObj.offlineReason : '',
+      photos: monMedia.photos,
+      photoNotes: monMedia.photoNotes,
+      remark: typeof monObj.remark === 'string' ? monObj.remark : '',
+    },
+    customSections,
     overallRemark: typeof obj.overallRemark === 'string' ? obj.overallRemark : '',
   };
 }
@@ -624,49 +874,89 @@ export function collectAllReportPhotoUrls(record: Partial<SolarCleaningRecord> |
   add(record.inspectorSignUrl);
 
   const report = normalizeReportData(record.reportData);
+  const enabled = resolveEnabledReportSections(report);
   const { showProjectMgr, showServiceMgr } = resolveManagerSignConfig(report.managerSignMode);
   if (showProjectMgr) add(record.projectMgrSignUrl);
   if (showServiceMgr) add(record.serviceMgrSignUrl);
-  const { includeAc, includeDc } = resolveElectricalChecks(report.electricalCheckMode);
-  report.cleaningBefore.photos.forEach(add);
-  report.cleaningDuring.photos.forEach(add);
-  report.cleaningAfter.photos.forEach(add);
-  report.visualInspection.photos.forEach(add);
-  if (includeAc) {
+
+  if (enabled.cleaning) {
+    report.cleaningBefore.photos.forEach(add);
+    report.cleaningDuring.photos.forEach(add);
+    report.cleaningAfter.photos.forEach(add);
+  }
+  if (enabled.visualInspection) {
+    report.visualInspection.photos.forEach(add);
+  }
+  if (enabled.acVoltage) {
     report.acVoltageSystems.forEach((inv) => inv.photos.forEach(add));
   }
-  if (includeDc) {
+  if (enabled.dcVoltage) {
     report.dcVoltageSystems.forEach((inv) => inv.photos.forEach(add));
+  }
+  if (enabled.dcCurrent) {
     report.dcCurrentSystems.forEach((inv) => inv.photos.forEach(add));
   }
-  report.thermoScan.checkpoints.forEach((cp) => cp.photos.forEach(add));
+  if (enabled.thermoScan) {
+    report.thermoScan.checkpoints.forEach((cp) => cp.photos.forEach(add));
+  }
+  if (enabled.monitoring) {
+    report.monitoring.photos.forEach(add);
+  }
+  (report.customSections || []).forEach((cs) => cs.photos.forEach(add));
 
   return Array.from(new Set(urls));
 }
 
 export function countReportPhotos(reportData: SolarCleaningReportData): number {
-  const { includeAc, includeDc } = resolveElectricalChecks(reportData.electricalCheckMode);
+  const enabled = resolveEnabledReportSections(reportData);
+  const customCount = (reportData.customSections || []).reduce(
+    (sum, cs) => sum + cs.photos.length,
+    0
+  );
   return (
-    reportData.cleaningBefore.photos.length +
-    reportData.cleaningDuring.photos.length +
-    reportData.cleaningAfter.photos.length +
-    reportData.visualInspection.photos.length +
-    (includeAc
+    (enabled.cleaning
+      ? reportData.cleaningBefore.photos.length +
+        reportData.cleaningDuring.photos.length +
+        reportData.cleaningAfter.photos.length
+      : 0) +
+    (enabled.visualInspection ? reportData.visualInspection.photos.length : 0) +
+    (enabled.acVoltage
       ? reportData.acVoltageSystems.reduce((sum, i) => sum + i.photos.length, 0)
       : 0) +
-    (includeDc
-      ? reportData.dcVoltageSystems.reduce((sum, i) => sum + i.photos.length, 0) +
-        reportData.dcCurrentSystems.reduce((sum, i) => sum + i.photos.length, 0)
+    (enabled.dcVoltage
+      ? reportData.dcVoltageSystems.reduce((sum, i) => sum + i.photos.length, 0)
       : 0) +
-    reportData.thermoScan.checkpoints.reduce((sum, c) => sum + c.photos.length, 0)
+    (enabled.dcCurrent
+      ? reportData.dcCurrentSystems.reduce((sum, i) => sum + i.photos.length, 0)
+      : 0) +
+    (enabled.thermoScan
+      ? reportData.thermoScan.checkpoints.reduce((sum, c) => sum + c.photos.length, 0)
+      : 0) +
+    (enabled.monitoring ? reportData.monitoring.photos.length : 0) +
+    customCount
   );
 }
 
 export const REPORT_OVERALL_REMARK_ELEMENT_ID = 'report-overall-remark';
+export const REPORT_MONITORING_OFFLINE_REASON_ELEMENT_ID = 'report-monitoring-offline-reason';
 
-/** Returns true when the required overall inspection summary/recommendation is blank. */
+/** Returns true when the required overall inspection summary/recommendation is blank (only when enabled). */
 export function isOverallRemarkMissing(reportData: SolarCleaningReportData): boolean {
+  const enabled = resolveEnabledReportSections(reportData);
+  if (!enabled.systemTestSummary) return false;
   return !(reportData.overallRemark || '').trim();
+}
+
+/** Returns true when Monitoring is enabled and status is OFFLINE without an explanation. */
+export function isMonitoringOfflineReasonMissing(
+  reportData: SolarCleaningReportData
+): boolean {
+  const enabled = resolveEnabledReportSections(reportData);
+  if (!enabled.monitoring) return false;
+  return (
+    reportData.monitoring.status === 'OFFLINE' &&
+    !(reportData.monitoring.offlineReason || '').trim()
+  );
 }
 
 export interface MissingReportRemarkItem {
@@ -678,6 +968,9 @@ export function findMissingReportPhotoNotes(
   reportData: SolarCleaningReportData
 ): MissingReportRemarkItem[] {
   const missing: MissingReportRemarkItem[] = [];
+  const enabled = resolveEnabledReportSections(reportData);
+  const nums = computeReportSectionNumbers(reportData);
+
   const checkSection = (
     sectionPrefix: string,
     sectionLabel: string,
@@ -695,72 +988,91 @@ export function findMissingReportPhotoNotes(
     });
   };
 
-  checkSection(
-    'cleaningBefore',
-    '1.1 ภาพก่อนล้าง',
-    reportData.cleaningBefore.photos,
-    reportData.cleaningBefore.photoNotes
-  );
-  checkSection(
-    'cleaningDuring',
-    '1.2 ระหว่างปฏิบัติงาน',
-    reportData.cleaningDuring.photos,
-    reportData.cleaningDuring.photoNotes
-  );
-  checkSection(
-    'cleaningAfter',
-    '1.3 หลังทำความสะอาด',
-    reportData.cleaningAfter.photos,
-    reportData.cleaningAfter.photoNotes
-  );
-  checkSection(
-    'visualInspection',
-    '2. Visual Inspection',
-    reportData.visualInspection.photos,
-    reportData.visualInspection.photoNotes
-  );
-  const { includeAc, includeDc } = resolveElectricalChecks(reportData.electricalCheckMode);
-  let nextSecNo = 3;
-  if (includeAc) {
-    const acSec = nextSecNo++;
+  if (enabled.cleaning) {
+    checkSection(
+      'cleaningBefore',
+      `${nums.cleaning}.1 ภาพก่อนล้าง`,
+      reportData.cleaningBefore.photos,
+      reportData.cleaningBefore.photoNotes
+    );
+    checkSection(
+      'cleaningDuring',
+      `${nums.cleaning}.2 ระหว่างปฏิบัติงาน`,
+      reportData.cleaningDuring.photos,
+      reportData.cleaningDuring.photoNotes
+    );
+    checkSection(
+      'cleaningAfter',
+      `${nums.cleaning}.3 หลังทำความสะอาด`,
+      reportData.cleaningAfter.photos,
+      reportData.cleaningAfter.photoNotes
+    );
+  }
+  if (enabled.visualInspection) {
+    checkSection(
+      'visualInspection',
+      `${nums.visualInspection}. Visual Inspection`,
+      reportData.visualInspection.photos,
+      reportData.visualInspection.photoNotes
+    );
+  }
+  if (enabled.acVoltage) {
     reportData.acVoltageSystems.forEach((inv, idx) =>
       checkSection(
         `ac-${idx}`,
-        `${acSec}. AC (${inv.inverterName || `INV#${idx + 1}`})`,
+        `${nums.acVoltage}. AC (${inv.inverterName || `INV#${idx + 1}`})`,
         inv.photos,
         inv.photoNotes
       )
     );
   }
-  if (includeDc) {
-    const dcVoltSec = nextSecNo++;
-    const dcCurrSec = nextSecNo++;
+  if (enabled.dcVoltage) {
     reportData.dcVoltageSystems.forEach((inv, idx) =>
       checkSection(
         `dc-volt-${idx}`,
-        `${dcVoltSec}. DC Volt (${inv.inverterName || `INV#${idx + 1}`})`,
-        inv.photos,
-        inv.photoNotes
-      )
-    );
-    reportData.dcCurrentSystems.forEach((inv, idx) =>
-      checkSection(
-        `dc-curr-${idx}`,
-        `${dcCurrSec}. DC Current (${inv.inverterName || `INV#${idx + 1}`})`,
+        `${nums.dcVoltage}. DC Volt (${inv.inverterName || `INV#${idx + 1}`})`,
         inv.photos,
         inv.photoNotes
       )
     );
   }
-  const thermoSec = nextSecNo++;
-  reportData.thermoScan.checkpoints.forEach((cp, idx) =>
+  if (enabled.dcCurrent) {
+    reportData.dcCurrentSystems.forEach((inv, idx) =>
+      checkSection(
+        `dc-curr-${idx}`,
+        `${nums.dcCurrent}. DC Current (${inv.inverterName || `INV#${idx + 1}`})`,
+        inv.photos,
+        inv.photoNotes
+      )
+    );
+  }
+  if (enabled.thermoScan) {
+    reportData.thermoScan.checkpoints.forEach((cp, idx) =>
+      checkSection(
+        `thermo-${idx}`,
+        `${nums.thermoScan}. Thermo (${cp.title || `จุดที่ ${idx + 1}`})`,
+        cp.photos,
+        cp.photoNotes
+      )
+    );
+  }
+  if (enabled.monitoring) {
     checkSection(
-      `thermo-${idx}`,
-      `${thermoSec}. Thermo (${cp.title || `จุดที่ ${idx + 1}`})`,
-      cp.photos,
-      cp.photoNotes
-    )
-  );
+      'monitoring',
+      `${nums.monitoring}. Monitoring`,
+      reportData.monitoring.photos,
+      reportData.monitoring.photoNotes
+    );
+  }
+  (reportData.customSections || []).forEach((cs) => {
+    const secNo = nums.customById[cs.id] || 0;
+    checkSection(
+      `custom-${cs.id}`,
+      `${secNo}. ${cs.title || 'หัวข้อเพิ่มเติม'}`,
+      cs.photos,
+      cs.photoNotes
+    );
+  });
 
   return missing;
 }

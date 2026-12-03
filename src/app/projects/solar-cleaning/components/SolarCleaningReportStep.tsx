@@ -9,27 +9,39 @@ import {
   Eye,
   FileCheck2,
   Flame,
+  Layers,
   PenTool,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Trash2,
+  Wifi,
+  WifiOff,
   XCircle,
   Zap,
 } from 'lucide-react';
 import {
   DEFAULT_VISUAL_CHECK_ITEMS,
+  REPORT_MONITORING_OFFLINE_REASON_ELEMENT_ID,
   REPORT_OVERALL_REMARK_ELEMENT_ID,
+  REPORT_SECTION_META,
+  REPORT_SECTION_ORDER,
+  computeReportSectionNumbers,
   countReportPhotos,
   createDefaultAcInverter,
+  createDefaultCustomSection,
   createDefaultDcInverter,
   createDefaultThermoCheckpoint,
   findMissingReportPhotoNotes,
+  isMonitoringOfflineReasonMissing,
   isOverallRemarkMissing,
-  resolveElectricalChecks,
+  resolveEnabledReportSections,
   resolveManagerSignConfig,
-  type ElectricalCheckMode,
+  type CustomReportSection,
   type InspectionPassStatus,
   type ManagerSignMode,
+  type MonitoringConnectionStatus,
+  type ReportSectionKey,
   type SolarCleaningReportData,
   type VisualCheckCondition,
   type VisualCheckTableItem,
@@ -40,9 +52,11 @@ import CleaningPhotoUploader from './CleaningPhotoUploader';
 
 interface SolarCleaningReportStepProps {
   reportTitle: string;
+  inspectionDate: string;
   reportDate: string;
   overallResult: InspectionPassStatus;
   reportData: SolarCleaningReportData;
+  onInspectionDateChange?: (iso: string) => void;
   onMetaChange: (patch: {
     reportTitle?: string;
     reportDate?: string;
@@ -114,11 +128,77 @@ function PassFailToggle({
   );
 }
 
+function MonitoringStatusToggle({
+  value,
+  onChange,
+  readOnly,
+}: {
+  value: MonitoringConnectionStatus;
+  onChange: (next: MonitoringConnectionStatus) => void;
+  readOnly?: boolean;
+}) {
+  return (
+    <div className="inline-flex rounded-xl bg-gray-100 p-1 border border-gray-200 gap-1 shrink-0">
+      <button
+        type="button"
+        disabled={readOnly}
+        onClick={() => onChange('ONLINE')}
+        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+          value === 'ONLINE'
+            ? 'bg-emerald-600 text-white shadow-2xs'
+            : 'text-gray-600 hover:bg-white'
+        }`}
+      >
+        <Wifi size={13} />
+        <span>ออนไลน์</span>
+      </button>
+      <button
+        type="button"
+        disabled={readOnly}
+        onClick={() => onChange('OFFLINE')}
+        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+          value === 'OFFLINE'
+            ? 'bg-red-600 text-white shadow-2xs'
+            : 'text-gray-600 hover:bg-white'
+        }`}
+      >
+        <WifiOff size={13} />
+        <span>ออฟไลน์</span>
+      </button>
+    </div>
+  );
+}
+
+function DeleteSectionButton({
+  onClick,
+  readOnly,
+  label = 'ลบหัวข้อ',
+}: {
+  onClick: () => void;
+  readOnly?: boolean;
+  label?: string;
+}) {
+  if (readOnly) return null;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-red-600 text-white/90 hover:text-white border border-white/20 hover:border-red-500 text-xs font-bold transition cursor-pointer shrink-0"
+      title="นำหัวข้อนี้ออกจากรายงาน (สามารถกดกู้คืนกลับมาได้ภายหลัง)"
+    >
+      <Trash2 size={13} />
+      <span>{label}</span>
+    </button>
+  );
+}
+
 export default function SolarCleaningReportStep({
   reportTitle,
+  inspectionDate,
   reportDate,
   overallResult,
   reportData,
+  onInspectionDateChange,
   onMetaChange,
   onReportChange,
   readOnly = false,
@@ -140,13 +220,81 @@ export default function SolarCleaningReportStep({
   const totalPhotos = countReportPhotos(reportData);
   const missingPhotoNotes = findMissingReportPhotoNotes(reportData);
   const hasMissingPhotoNotes = missingPhotoNotes.length > 0;
+  const missingMonitoringOfflineReason = isMonitoringOfflineReasonMissing(reportData);
+  const showMonitoringOfflineError = showRemarkErrors && missingMonitoringOfflineReason;
   const missingOverallRemark = isOverallRemarkMissing(reportData);
   const showOverallRemarkError = showRemarkErrors && missingOverallRemark;
-  const hasMissingRequiredReportFields = hasMissingPhotoNotes || missingOverallRemark;
+  const hasMissingRequiredReportFields =
+    hasMissingPhotoNotes || missingMonitoringOfflineReason || missingOverallRemark;
 
-  const { mode: electricalMode, includeAc, includeDc } = resolveElectricalChecks(
-    reportData.electricalCheckMode
-  );
+  const enabledSections = resolveEnabledReportSections(reportData);
+  const sectionNums = computeReportSectionNumbers(reportData);
+  const customSections = reportData.customSections || [];
+  const removedSectionKeys = REPORT_SECTION_ORDER.filter((k) => !enabledSections[k]);
+
+  const setSectionEnabled = (key: ReportSectionKey, nextEnabled: boolean) => {
+    onReportChange((prev) => {
+      const current = resolveEnabledReportSections(prev);
+      const updated = { ...current, [key]: nextEnabled };
+      const nextElecMode =
+        updated.acVoltage && (updated.dcVoltage || updated.dcCurrent)
+          ? 'BOTH'
+          : updated.acVoltage
+          ? 'AC'
+          : updated.dcVoltage || updated.dcCurrent
+          ? 'DC'
+          : prev.electricalCheckMode || 'BOTH';
+      return {
+        ...prev,
+        enabledSections: updated,
+        electricalCheckMode: nextElecMode,
+      };
+    });
+  };
+
+  const restoreAllStandardSections = () => {
+    onReportChange((prev) => ({
+      ...prev,
+      enabledSections: {
+        cleaning: true,
+        visualInspection: true,
+        acVoltage: true,
+        dcVoltage: true,
+        dcCurrent: true,
+        thermoScan: true,
+        monitoring: true,
+        systemTestSummary: true,
+      },
+      electricalCheckMode: 'BOTH',
+    }));
+  };
+
+  const addCustomSection = () => {
+    onReportChange((prev) => {
+      const list = prev.customSections || [];
+      return {
+        ...prev,
+        customSections: [...list, createDefaultCustomSection(list.length + 1)],
+      };
+    });
+  };
+
+  const updateCustomSection = (id: string, patch: Partial<CustomReportSection>) => {
+    onReportChange((prev) => ({
+      ...prev,
+      customSections: (prev.customSections || []).map((cs) =>
+        cs.id === id ? { ...cs, ...patch } : cs
+      ),
+    }));
+  };
+
+  const removeCustomSection = (id: string) => {
+    onReportChange((prev) => ({
+      ...prev,
+      customSections: (prev.customSections || []).filter((cs) => cs.id !== id),
+    }));
+  };
+
   const { mode: managerSignMode, showProjectMgr, showServiceMgr } = resolveManagerSignConfig(
     reportData.managerSignMode
   );
@@ -158,12 +306,12 @@ export default function SolarCleaningReportStep({
       : managerSignMode === 'ANY'
       ? 'Project Manager หรือ Service Manager'
       : 'Project Manager & Service Manager';
-  let nextSecNo = 3;
-  const acSectionNo = includeAc ? nextSecNo++ : 0;
-  const dcVoltSectionNo = includeDc ? nextSecNo++ : 0;
-  const dcCurrSectionNo = includeDc ? nextSecNo++ : 0;
-  const thermoSectionNo = nextSecNo++;
-  const finalSectionNo = nextSecNo++;
+  const acSectionNo = sectionNums.acVoltage;
+  const dcVoltSectionNo = sectionNums.dcVoltage;
+  const dcCurrSectionNo = sectionNums.dcCurrent;
+  const thermoSectionNo = sectionNums.thermoScan;
+  const monitoringSectionNo = sectionNums.monitoring;
+  const finalSectionNo = sectionNums.systemTestSummary;
 
   return (
     <div className="space-y-5">
@@ -185,7 +333,9 @@ export default function SolarCleaningReportStep({
               <CheckCircle2 size={16} className="shrink-0 mt-0.5 sm:mt-0" />
             )}
             <span>
-              {hasMissingPhotoNotes && missingOverallRemark
+              {missingMonitoringOfflineReason
+                ? 'กรุณาระบุสาเหตุที่ระบบ Monitoring ออฟไลน์ * ก่อนบันทึกรายงาน'
+                : hasMissingPhotoNotes && missingOverallRemark
                 ? `กรุณาพิมพ์คำอธิบายใต้รูปให้ครบทุกรูป (ยังขาด ${missingPhotoNotes.length}/${totalPhotos} รูป) และกรอกข้อเสนอแนะ / สรุปผลการตรวจสอบระบบโดยรวม *`
                 : hasMissingPhotoNotes
                 ? `กรุณาพิมพ์คำอธิบายใต้รูปที่แนบให้ครบทุกรูป (ยังขาด ${missingPhotoNotes.length} / ${totalPhotos} รูป)`
@@ -194,8 +344,8 @@ export default function SolarCleaningReportStep({
                   ? 'กรุณากรอกข้อเสนอแนะ / สรุปผลการตรวจสอบระบบโดยรวม * (และหากแนบรูปถ่าย กรุณาพิมพ์คำอธิบายใต้รูปทุกรูป)'
                   : `อธิบายรูปถ่ายครบทั้ง ${totalPhotos} รูปแล้ว — กรุณากรอกข้อเสนอแนะ / สรุปผลการตรวจสอบระบบโดยรวม * ก่อนบันทึก`
                 : totalPhotos === 0
-                ? 'กรอกข้อเสนอแนะ / สรุปผลการตรวจสอบระบบโดยรวมเรียบร้อยแล้ว'
-                : `อธิบายรายละเอียดรูปถ่ายครบทั้ง ${totalPhotos} รูป และกรอกสรุปผลการตรวจสอบระบบเรียบร้อยแล้ว`}
+                ? `พร้อมบันทึกรายงาน (เปิดใช้งาน ${sectionNums.totalActiveCount} หัวข้อหลัก)`
+                : `อธิบายรายละเอียดรูปถ่ายครบทั้ง ${totalPhotos} รูป เรียบร้อยแล้ว (${sectionNums.totalActiveCount} หัวข้อหลัก)`}
             </span>
           </div>
         </div>
@@ -209,7 +359,7 @@ export default function SolarCleaningReportStep({
             ข้อมูลหน้าปก Inspection Report
           </h3>
         </div>
-        <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-gray-700">หัวข้อย่อยหน้าปก</label>
             <input
@@ -235,7 +385,17 @@ export default function SolarCleaningReportStep({
           </div>
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-gray-700">
-              วันที่ในหน้าปก Report (วัน/เดือน/ปี พ.ศ.)
+              วันที่เข้าดำเนินการ (วัน/เดือน/ปี พ.ศ.)
+            </label>
+            <ThaiBeDateInput
+              disabled={readOnly}
+              value={inspectionDate}
+              onChange={(iso) => onInspectionDateChange?.(iso)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-gray-700">
+              วันที่ออกรายงาน (วัน/เดือน/ปี พ.ศ.)
             </label>
             <ThaiBeDateInput
               disabled={readOnly}
@@ -246,28 +406,152 @@ export default function SolarCleaningReportStep({
         </div>
       </section>
 
-      {/* ── Section 1: Cleaning PV Solar (Before / During / After) ── */}
+      {/* ── Section Manager: Add / Remove / Auto-Renumber Main Sections ── */}
+      <section className="bg-white rounded-2xl border border-gray-200 shadow-xs p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <Layers size={17} className="text-[#ff2301] shrink-0" />
+            <div>
+              <h3 className="font-black text-sm text-gray-900">
+                จัดการหัวข้อหลักในรายงาน ({sectionNums.totalActiveCount} หัวข้อที่แสดงใน PDF)
+              </h3>
+              <p className="text-[11px] text-gray-500">
+                ลบหัวข้อที่ไม่ได้เข้าตรวจเช็คออกได้ทุกหัวข้อ ระบบจะรันเลขข้อ 1, 2, 3... ใหม่ให้อัตโนมัติทั้งหน้าฟอร์มและไฟล์ PDF
+              </p>
+            </div>
+          </div>
+
+          {!readOnly && (
+            <div className="flex flex-wrap items-center gap-2">
+              {removedSectionKeys.length > 0 && (
+                <button
+                  type="button"
+                  onClick={restoreAllStandardSections}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold transition cursor-pointer"
+                >
+                  <RotateCcw size={13} />
+                  <span>คืนค่าครบทุกหัวข้อ</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={addCustomSection}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#ff2301] hover:bg-red-700 text-white text-xs font-bold shadow-2xs transition cursor-pointer"
+              >
+                <Plus size={14} />
+                <span>เพิ่มหัวข้อหลักใหม่</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Active numbered pills */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {REPORT_SECTION_ORDER.filter((k) => enabledSections[k]).map((key) => {
+            const num = sectionNums[key];
+            return (
+              <span
+                key={`active-pill-${key}`}
+                className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-xl bg-gray-900 text-white text-xs font-bold"
+              >
+                <span>
+                  {num}. {REPORT_SECTION_META[key].shortLabel}
+                </span>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setSectionEnabled(key, false)}
+                    className="p-0.5 rounded-md text-gray-400 hover:text-white hover:bg-red-600 transition cursor-pointer"
+                    title={`ลบหัวข้อ ${REPORT_SECTION_META[key].label}`}
+                  >
+                    <XCircle size={13} />
+                  </button>
+                )}
+              </span>
+            );
+          })}
+          {customSections.map((cs) => {
+            const num = sectionNums.customById[cs.id] || 0;
+            return (
+              <span
+                key={`active-custom-${cs.id}`}
+                className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-xl bg-indigo-900 text-white text-xs font-bold"
+              >
+                <span>
+                  {num}. {cs.title || 'หัวข้อเพิ่มเติม'}
+                </span>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => removeCustomSection(cs.id)}
+                    className="p-0.5 rounded-md text-indigo-300 hover:text-white hover:bg-red-600 transition cursor-pointer"
+                    title="ลบหัวข้อเพิ่มเติมนี้"
+                  >
+                    <XCircle size={13} />
+                  </button>
+                )}
+              </span>
+            );
+          })}
+          {sectionNums.totalActiveCount === 0 && (
+            <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl">
+              ยังไม่มีหัวข้อหลักที่เปิดใช้งาน — กดปุ่มด้านล่างเพื่อเลือกหัวข้อที่ต้องการแสดงในรายงาน
+            </span>
+          )}
+        </div>
+
+        {/* Restorable removed standard sections */}
+        {!readOnly && removedSectionKeys.length > 0 && (
+          <div className="pt-2.5 border-t border-gray-100 space-y-1.5">
+            <div className="text-[11px] font-bold text-gray-500">
+              หัวข้อที่นำออกไปแล้ว (กด + เพื่อนำกลับมาใส่ในรายงาน ข้อมูลที่เคยกรอกไว้ยังอยู่ครบ):
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {removedSectionKeys.map((key) => (
+                <button
+                  key={`restore-${key}`}
+                  type="button"
+                  onClick={() => setSectionEnabled(key, true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-200 hover:border-emerald-600 text-xs font-bold transition cursor-pointer"
+                >
+                  <Plus size={13} />
+                  <span>{REPORT_SECTION_META[key].label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ── Cleaning PV Solar (Before / During / After) ── */}
+      {enabledSections.cleaning && (
       <section className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="px-4 sm:px-5 py-3.5 bg-gray-900 text-white flex items-center gap-2">
-          <Camera size={17} className="text-red-400 shrink-0" />
-          <h3 className="font-black text-sm">
-            1. Cleaning PV Solar (ภาพถ่ายการล้างทำความสะอาดแผงโซลาร์)
-          </h3>
+        <div className="px-4 sm:px-5 py-3.5 bg-gray-900 text-white flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Camera size={17} className="text-red-400 shrink-0" />
+            <h3 className="font-black text-sm">
+              {sectionNums.cleaning}. Cleaning PV Solar (ภาพถ่ายการล้างทำความสะอาดแผงโซลาร์)
+            </h3>
+          </div>
+          <DeleteSectionButton
+            readOnly={readOnly}
+            onClick={() => setSectionEnabled('cleaning', false)}
+          />
         </div>
 
         <div className="p-4 sm:p-5 space-y-5">
           {[
             {
               key: 'cleaningBefore' as const,
-              title: '1.1 ภาพแผงก่อนดำเนินการล้างทำความสะอาด (Before Cleaning)',
+              title: `${sectionNums.cleaning}.1 ภาพแผงก่อนดำเนินการล้างทำความสะอาด (Before Cleaning)`,
             },
             {
               key: 'cleaningDuring' as const,
-              title: '1.2 ภาพรวมระหว่างการปฏิบัติงาน (During Cleaning)',
+              title: `${sectionNums.cleaning}.2 ภาพรวมระหว่างการปฏิบัติงาน (During Cleaning)`,
             },
             {
               key: 'cleaningAfter' as const,
-              title: '1.3 ภาพหลังจากทำความสะอาดแผง (After Cleaning)',
+              title: `${sectionNums.cleaning}.3 ภาพหลังจากทำความสะอาดแผง (After Cleaning)`,
             },
           ].map((part) => (
             <div
@@ -297,26 +581,34 @@ export default function SolarCleaningReportStep({
           ))}
         </div>
       </section>
+      )}
 
-      {/* ── Section 2: Visual Inspection ── */}
+      {/* ── Visual Inspection ── */}
+      {enabledSections.visualInspection && (
       <section className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 bg-gray-900 text-white flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Eye size={17} className="text-emerald-400 shrink-0" />
             <h3 className="font-black text-sm">
-              2. Visual Inspection (ตรวจสอบสภาพโดยรวมของอุปกรณ์ในระบบไฟฟ้า)
+              {sectionNums.visualInspection}. Visual Inspection (ตรวจสอบสภาพโดยรวมของอุปกรณ์ในระบบไฟฟ้า)
             </h3>
           </div>
-          <PassFailToggle
-            value={reportData.visualInspection.status}
-            readOnly={readOnly}
-            onChange={(status) =>
-              onReportChange((prev) => ({
-                ...prev,
-                visualInspection: { ...prev.visualInspection, status },
-              }))
-            }
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <PassFailToggle
+              value={reportData.visualInspection.status}
+              readOnly={readOnly}
+              onChange={(status) =>
+                onReportChange((prev) => ({
+                  ...prev,
+                  visualInspection: { ...prev.visualInspection, status },
+                }))
+              }
+            />
+            <DeleteSectionButton
+              readOnly={readOnly}
+              onClick={() => setSectionEnabled('visualInspection', false)}
+            />
+          </div>
         </div>
 
         <div className="p-4 sm:p-5 space-y-4">
@@ -363,7 +655,7 @@ export default function SolarCleaningReportStep({
                     placeholder="เช่น 1. INVERTER SUN2000-50KTL-M3 จำนวน 3 ชุด"
                     className="flex-1 px-3 py-2 border border-gray-300 rounded-xl text-base sm:text-sm outline-none focus:border-[#ff2301]"
                   />
-                  {!readOnly && reportData.visualInspection.equipmentList.length > 1 && (
+                  {!readOnly && (
                     <button
                       type="button"
                       onClick={() =>
@@ -688,95 +980,10 @@ export default function SolarCleaningReportStep({
           />
         </div>
       </section>
-
-      {/* ── Electrical Check Scope Selector (AC / DC / Both) ── */}
-      <section className="bg-white rounded-2xl border border-gray-200 shadow-xs p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Zap size={17} className="text-[#ff2301] shrink-0" />
-            <div>
-              <h3 className="font-black text-sm text-gray-900">
-                ระบบไฟฟ้าที่ตรวจวัด (AC / DC Electrical Inspection)
-              </h3>
-              <p className="text-[11px] text-gray-500">
-                เลือกว่าหน้างานมีเฉพาะระบบ AC, เฉพาะระบบ DC หรือตรวจสอบครบทั้ง 2 ระบบ (AC และ DC)
-              </p>
-            </div>
-          </div>
-          <span className="px-2.5 py-1 rounded-full bg-gray-100 border border-gray-200 text-[11px] font-bold text-gray-700">
-            {electricalMode === 'BOTH'
-              ? 'กำลังตรวจ: AC + DC (ทั้ง 2 ระบบ)'
-              : electricalMode === 'AC'
-              ? 'กำลังตรวจ: เฉพาะ AC'
-              : 'กำลังตรวจ: เฉพาะ DC'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          {(
-            [
-              {
-                mode: 'BOTH' as ElectricalCheckMode,
-                title: 'ทั้ง AC และ DC (2 ระบบ)',
-                desc: 'ตรวจครบ AC Voltage + DC Voltage + DC Current',
-              },
-              {
-                mode: 'AC' as ElectricalCheckMode,
-                title: 'เฉพาะระบบ AC',
-                desc: 'ตรวจวัดค่าแรงดันไฟฟ้า AC Output เท่านั้น',
-              },
-              {
-                mode: 'DC' as ElectricalCheckMode,
-                title: 'เฉพาะระบบ DC',
-                desc: 'ตรวจวัดค่า DC Voltage & DC Current เท่านั้น',
-              },
-            ] as const
-          ).map((opt) => {
-            const active = electricalMode === opt.mode;
-            return (
-              <button
-                key={opt.mode}
-                type="button"
-                disabled={readOnly}
-                onClick={() =>
-                  onReportChange((prev) => ({
-                    ...prev,
-                    electricalCheckMode: opt.mode,
-                  }))
-                }
-                className={`p-3 rounded-xl border text-left transition cursor-pointer disabled:cursor-not-allowed ${
-                  active
-                    ? 'border-[#ff2301] bg-red-50/70 ring-2 ring-[#ff2301]/15'
-                    : 'border-gray-200 bg-gray-50/50 hover:bg-gray-50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`font-black text-xs sm:text-sm ${
-                      active ? 'text-[#ff2301]' : 'text-gray-900'
-                    }`}
-                  >
-                    {opt.title}
-                  </span>
-                  <span
-                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                      active
-                        ? 'border-[#ff2301] bg-[#ff2301] text-white'
-                        : 'border-gray-300 bg-white'
-                    }`}
-                  >
-                    {active && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                  </span>
-                </div>
-                <div className="text-[11px] text-gray-500 mt-1">{opt.desc}</div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+      )}
 
       {/* ── AC Voltage System ── */}
-      {includeAc && (
+      {enabledSections.acVoltage && (
       <section className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 bg-gray-900 text-white flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -785,23 +992,29 @@ export default function SolarCleaningReportStep({
               {acSectionNo}. AC Voltage System (ตรวจวัดค่าแรงดันไฟฟ้า AC Output)
             </h3>
           </div>
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() =>
-                onReportChange((prev) => ({
-                  ...prev,
-                  acVoltageSystems: [
-                    ...prev.acVoltageSystems,
-                    createDefaultAcInverter(prev.acVoltageSystems.length + 1),
-                  ],
-                }))
-              }
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#ff2301] hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
-            >
-              <Plus size={13} /> เพิ่ม Inverter AC
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() =>
+                  onReportChange((prev) => ({
+                    ...prev,
+                    acVoltageSystems: [
+                      ...prev.acVoltageSystems,
+                      createDefaultAcInverter(prev.acVoltageSystems.length + 1),
+                    ],
+                  }))
+                }
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#ff2301] hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <Plus size={13} /> เพิ่ม Inverter AC
+              </button>
+            )}
+            <DeleteSectionButton
+              readOnly={readOnly}
+              onClick={() => setSectionEnabled('acVoltage', false)}
+            />
+          </div>
         </div>
 
         <div className="p-4 sm:p-5 space-y-4">
@@ -902,10 +1115,12 @@ export default function SolarCleaningReportStep({
       )}
 
       {/* ── DC Voltage & DC Current Systems ── */}
-      {includeDc &&
+      {(
         [
           {
             field: 'dcVoltageSystems' as const,
+            sectionKey: 'dcVoltage' as const,
+            enabled: enabledSections.dcVoltage,
             sectionNo: dcVoltSectionNo,
             title: 'DC Voltage System (ตรวจวัดแรงดันไฟฟ้า DC Input)',
             unit: 'VDC',
@@ -913,12 +1128,17 @@ export default function SolarCleaningReportStep({
           },
           {
             field: 'dcCurrentSystems' as const,
+            sectionKey: 'dcCurrent' as const,
+            enabled: enabledSections.dcCurrent,
             sectionNo: dcCurrSectionNo,
             title: 'DC Current System (ตรวจวัดกระแสไฟฟ้า DC Input)',
             unit: 'A',
             placeholder: 'เช่น 15.7',
           },
-        ].map((cfg) => (
+        ] as const
+      )
+        .filter((cfg) => cfg.enabled)
+        .map((cfg) => (
         <section
           key={cfg.field}
           className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden"
@@ -930,23 +1150,29 @@ export default function SolarCleaningReportStep({
                 {cfg.sectionNo}. {cfg.title}
               </h3>
             </div>
-            {!readOnly && (
-              <button
-                type="button"
-                onClick={() =>
-                  onReportChange((prev) => ({
-                    ...prev,
-                    [cfg.field]: [
-                      ...prev[cfg.field],
-                      createDefaultDcInverter(prev[cfg.field].length + 1),
-                    ],
-                  }))
-                }
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#ff2301] hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
-              >
-                <Plus size={13} /> เพิ่ม Inverter
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onReportChange((prev) => ({
+                      ...prev,
+                      [cfg.field]: [
+                        ...prev[cfg.field],
+                        createDefaultDcInverter(prev[cfg.field].length + 1),
+                      ],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#ff2301] hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus size={13} /> เพิ่ม Inverter
+                </button>
+              )}
+              <DeleteSectionButton
+                readOnly={readOnly}
+                onClick={() => setSectionEnabled(cfg.sectionKey, false)}
+              />
+            </div>
           </div>
 
           <div className="p-4 sm:p-5 space-y-4">
@@ -1106,6 +1332,7 @@ export default function SolarCleaningReportStep({
       ))}
 
       {/* ── Thermo Scan Check ── */}
+      {enabledSections.thermoScan && (
       <section className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 bg-gray-900 text-white flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -1114,26 +1341,32 @@ export default function SolarCleaningReportStep({
               {thermoSectionNo}. Thermo Scan Check (ตรวจเช็คภาพความร้อนอุปกรณ์ไฟฟ้า)
             </h3>
           </div>
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() =>
-                onReportChange((prev) => ({
-                  ...prev,
-                  thermoScan: {
-                    ...prev.thermoScan,
-                    checkpoints: [
-                      ...prev.thermoScan.checkpoints,
-                      createDefaultThermoCheckpoint(`จุดตรวจเช็ค #${prev.thermoScan.checkpoints.length + 1}`),
-                    ],
-                  },
-                }))
-              }
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#ff2301] hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
-            >
-              <Plus size={13} /> เพิ่มจุดตรวจ Thermo
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() =>
+                  onReportChange((prev) => ({
+                    ...prev,
+                    thermoScan: {
+                      ...prev.thermoScan,
+                      checkpoints: [
+                        ...prev.thermoScan.checkpoints,
+                        createDefaultThermoCheckpoint(`จุดตรวจเช็ค #${prev.thermoScan.checkpoints.length + 1}`),
+                      ],
+                    },
+                  }))
+                }
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#ff2301] hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <Plus size={13} /> เพิ่มจุดตรวจ Thermo
+              </button>
+            )}
+            <DeleteSectionButton
+              readOnly={readOnly}
+              onClick={() => setSectionEnabled('thermoScan', false)}
+            />
+          </div>
         </div>
 
         <div className="p-4 sm:p-5 space-y-4">
@@ -1246,21 +1479,258 @@ export default function SolarCleaningReportStep({
           ))}
         </div>
       </section>
+      )}
 
-      {/* ── Section 7: System Test Results & Dual Manager Certification ── */}
+      {/* ── Monitoring System ── */}
+      {enabledSections.monitoring && (
+      <section className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 bg-gray-900 text-white flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {reportData.monitoring.status === 'OFFLINE' ? (
+              <WifiOff size={17} className="text-red-400 shrink-0" />
+            ) : (
+              <Wifi size={17} className="text-sky-400 shrink-0" />
+            )}
+            <h3 className="font-black text-sm">
+              {monitoringSectionNo}. Monitoring (ตรวจสอบระบบติดตามการทำงานและการเชื่อมต่อออนไลน์)
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <MonitoringStatusToggle
+              value={reportData.monitoring.status}
+              readOnly={readOnly}
+              onChange={(status) =>
+                onReportChange((prev) => ({
+                  ...prev,
+                  monitoring: { ...prev.monitoring, status },
+                }))
+              }
+            />
+            <DeleteSectionButton
+              readOnly={readOnly}
+              onClick={() => setSectionEnabled('monitoring', false)}
+            />
+          </div>
+        </div>
+
+        <div className="p-4 sm:p-5 space-y-4">
+          {reportData.monitoring.status === 'OFFLINE' && (
+            <div
+              className={`p-3.5 rounded-2xl border space-y-1.5 ${
+                showMonitoringOfflineError
+                  ? 'bg-red-50/70 border-red-300'
+                  : 'bg-amber-50/70 border-amber-200'
+              }`}
+            >
+              <label
+                htmlFor={REPORT_MONITORING_OFFLINE_REASON_ELEMENT_ID}
+                className="block text-xs font-bold text-red-800"
+              >
+                สาเหตุที่ระบบ Monitoring ออฟไลน์ (กรุณาอธิบายสาเหตุ) <span className="text-red-600">*</span>
+              </label>
+              <textarea
+                id={REPORT_MONITORING_OFFLINE_REASON_ELEMENT_ID}
+                rows={2}
+                disabled={readOnly}
+                value={reportData.monitoring.offlineReason}
+                onChange={(e) =>
+                  onReportChange((prev) => ({
+                    ...prev,
+                    monitoring: { ...prev.monitoring, offlineReason: e.target.value },
+                  }))
+                }
+                placeholder="เช่น อินเทอร์เน็ตลูกค้าขัดข้อง / ลูกค้าเปลี่ยนรหัส Wi-Fi ใหม่ / ซิมการ์ดหมดโปรโมชั่น / อุปกรณ์ Dongle ไม่ส่งสัญญาณ..."
+                className={`w-full px-3 py-2 bg-white border rounded-xl text-base sm:text-sm outline-none transition ${
+                  showMonitoringOfflineError
+                    ? 'border-red-400 focus:border-red-600 ring-2 ring-red-500/15'
+                    : 'border-amber-300 focus:border-[#ff2301]'
+                } disabled:bg-gray-100 disabled:text-gray-600`}
+              />
+              {showMonitoringOfflineError && (
+                <p className="text-[11px] font-bold text-red-600">
+                  * กรุณาระบุสาเหตุที่ระบบ Monitoring ออฟไลน์ก่อนบันทึก
+                </p>
+              )}
+            </div>
+          )}
+
+          <CleaningPhotoUploader
+            photos={reportData.monitoring.photos}
+            photoNotes={reportData.monitoring.photoNotes}
+            readOnly={readOnly}
+            label="อัปโหลดภาพหน้าจอระบบ Monitoring"
+            sectionIdPrefix="monitoring"
+            highlightMissingNotes={showRemarkErrors}
+            notePlaceholder="อธิบายภาพหน้าจอระบบ Monitoring (เช่น กำลังผลิตขณะตรวจเช็ค / สถานะการเชื่อมต่อ)..."
+            onChange={(photos, photoNotes) =>
+              onReportChange((prev) => ({
+                ...prev,
+                monitoring: { ...prev.monitoring, photos, photoNotes },
+              }))
+            }
+          />
+
+          <div className="space-y-1">
+            <label className="block text-xs font-bold text-gray-700">
+              หมายเหตุเพิ่มเติม (ถ้ามี)
+            </label>
+            <textarea
+              rows={2}
+              disabled={readOnly}
+              value={reportData.monitoring.remark}
+              onChange={(e) =>
+                onReportChange((prev) => ({
+                  ...prev,
+                  monitoring: { ...prev.monitoring, remark: e.target.value },
+                }))
+              }
+              placeholder="หมายเหตุเพิ่มเติมเกี่ยวกับระบบ Monitoring (ถ้ามี)..."
+              className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-base sm:text-sm outline-none focus:border-[#ff2301] disabled:bg-gray-100 disabled:text-gray-600"
+            />
+          </div>
+        </div>
+      </section>
+      )}
+
+      {/* ── Custom Additional Main Sections ── */}
+      {customSections.map((cs) => {
+        const customSecNo = sectionNums.customById[cs.id] || 0;
+        return (
+          <section
+            key={cs.id}
+            className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden"
+          >
+            <div className="px-4 sm:px-5 py-3.5 bg-gray-900 text-white flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <Layers size={17} className="text-indigo-400 shrink-0" />
+                <h3 className="font-black text-sm truncate">
+                  {customSecNo}. {cs.title || 'หัวข้อตรวจสอบเพิ่มเติม'}
+                  {cs.subtitle ? ` (${cs.subtitle})` : ''}
+                </h3>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-gray-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={readOnly}
+                    checked={cs.hasStatus}
+                    onChange={(e) =>
+                      updateCustomSection(cs.id, { hasStatus: e.target.checked })
+                    }
+                    className="rounded border-gray-500 text-[#ff2301] focus:ring-[#ff2301]"
+                  />
+                  <span>แสดง Pass/Not Pass</span>
+                </label>
+                {cs.hasStatus && (
+                  <PassFailToggle
+                    value={cs.status}
+                    readOnly={readOnly}
+                    onChange={(status) => updateCustomSection(cs.id, { status })}
+                  />
+                )}
+                <DeleteSectionButton
+                  readOnly={readOnly}
+                  onClick={() => removeCustomSection(cs.id)}
+                />
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-gray-700">
+                    ชื่อหัวข้อหลัก <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    disabled={readOnly}
+                    value={cs.title}
+                    onChange={(e) => updateCustomSection(cs.id, { title: e.target.value })}
+                    placeholder="เช่น Zero Export / Weather Station / ระบบกราวด์"
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-base sm:text-sm font-bold outline-none focus:border-[#ff2301]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-gray-700">
+                    คำอธิบายหัวข้อย่อย (ไม่บังคับ)
+                  </label>
+                  <input
+                    type="text"
+                    disabled={readOnly}
+                    value={cs.subtitle}
+                    onChange={(e) => updateCustomSection(cs.id, { subtitle: e.target.value })}
+                    placeholder="เช่น ตรวจสอบการทำงานของอุปกรณ์กันไฟย้อน"
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-base sm:text-sm outline-none focus:border-[#ff2301]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-gray-700">
+                  รายละเอียดการตรวจสอบ (ไม่บังคับ)
+                </label>
+                <textarea
+                  rows={2}
+                  disabled={readOnly}
+                  value={cs.description}
+                  onChange={(e) => updateCustomSection(cs.id, { description: e.target.value })}
+                  placeholder="ระบุรายละเอียดหรือค่าที่ตรวจวัดได้ในหัวข้อนี้..."
+                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-base sm:text-sm outline-none focus:border-[#ff2301]"
+                />
+              </div>
+
+              <CleaningPhotoUploader
+                photos={cs.photos}
+                photoNotes={cs.photoNotes}
+                readOnly={readOnly}
+                label={`อัปโหลดภาพถ่ายประกอบ (${cs.title || 'หัวข้อเพิ่มเติม'})`}
+                sectionIdPrefix={`custom-${cs.id}`}
+                highlightMissingNotes={showRemarkErrors}
+                notePlaceholder="อธิบายสิ่งที่เห็นในรูปนี้..."
+                onChange={(photos, photoNotes) =>
+                  updateCustomSection(cs.id, { photos, photoNotes })
+                }
+              />
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-gray-700">
+                  หมายเหตุ (ถ้ามี)
+                </label>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={cs.remark}
+                  onChange={(e) => updateCustomSection(cs.id, { remark: e.target.value })}
+                  placeholder="หมายเหตุเพิ่มเติม..."
+                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-base sm:text-sm outline-none focus:border-[#ff2301]"
+                />
+              </div>
+            </div>
+          </section>
+        );
+      })}
+
+      {/* ── System Test Results (Deletable Summary Section) ── */}
+      {enabledSections.systemTestSummary && (
       <section className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 bg-gray-900 text-white flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShieldCheck size={17} className="text-emerald-400 shrink-0" />
             <h3 className="font-black text-sm">
-              {finalSectionNo}. System test results — สรุปผลการตรวจระบบ &amp; ลงนามรับรอง ({managerHeadingLabel})
+              {finalSectionNo}. System test results — สรุปผลการตรวจสอบระบบโดยรวม
             </h3>
           </div>
-          <PassFailToggle
-            value={overallResult}
-            readOnly={readOnly}
-            onChange={(val) => onMetaChange({ overallResult: val })}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <PassFailToggle
+              value={overallResult}
+              readOnly={readOnly}
+              onChange={(val) => onMetaChange({ overallResult: val })}
+            />
+            <DeleteSectionButton
+              readOnly={readOnly}
+              onClick={() => setSectionEnabled('systemTestSummary', false)}
+            />
+          </div>
         </div>
 
         <div className="p-4 sm:p-5 space-y-5">
@@ -1348,7 +1818,26 @@ export default function SolarCleaningReportStep({
               </p>
             )}
           </div>
+        </div>
+      </section>
+      )}
 
+      {/* ── Executive / Manager Certification & Signatures ── */}
+      <section className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <PenTool size={16} className="text-[#ff2301] shrink-0" />
+            <h3 className="font-black text-sm text-gray-900">
+              การลงนามรับรองรายงาน ({managerHeadingLabel})
+            </h3>
+          </div>
+          {managerSignMode === 'ANY' && (projectMgrSignUrl || serviceMgrSignUrl) && (
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              อนุมัติครบตามเงื่อนไขแล้ว ({projectMgrSignUrl ? 'Project Manager' : 'Service Manager'} ลงนามแล้ว)
+            </span>
+          )}
+        </div>
+        <div className="p-4 sm:p-5 space-y-5">
           {/* Manager Signature Mode Selector */}
           <div className="p-4 rounded-2xl bg-gray-50/80 border border-gray-200 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">

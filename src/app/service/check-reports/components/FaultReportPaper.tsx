@@ -577,34 +577,64 @@ export default function FaultReportPaper({
 
       </div>
 
-      {/* Signature Section - Typed Name only, matching Image 3 */}
-      <div className="border-2 border-black grid grid-cols-2 text-center text-[10.5px] mt-4 print:break-inside-avoid">
-        <div className="border-r-2 border-black p-3 flex flex-col justify-between min-h-[95px]">
-          <div className="font-bold text-[11px]">{isEn ? "Reported By (Technician)" : "ผู้ทำรายงาน / ช่างผู้ตรวจเช็ค"}</div>
-          <div className="my-auto py-1.5">
-            <div className="font-bold text-[11px]">
-              ( {displayReporter} )
+      {/* Signature Section */}
+      {(() => {
+        const inspectorSig =
+          report?.inspectorSignature ||
+          (report?.diodeMeasurement as any)?.inspectorSignature ||
+          null;
+        const approverSig =
+          report?.approverSignature ||
+          (report?.diodeMeasurement as any)?.approverSignature ||
+          null;
+        return (
+          <div className="border-2 border-black grid grid-cols-2 text-center text-[10.5px] mt-4 print:break-inside-avoid">
+            <div className="border-r-2 border-black p-3 flex flex-col justify-between min-h-[105px]">
+              <div className="font-bold text-[11px]">{isEn ? "Reported By (Technician)" : "ผู้ทำรายงาน / ช่างผู้ตรวจเช็ค"}</div>
+              <div className="my-auto py-1 flex flex-col items-center">
+                {inspectorSig ? (
+                  <img
+                    src={inspectorSig}
+                    alt="Inspector Signature"
+                    className="h-12 max-w-[180px] object-contain mx-auto mb-0.5"
+                  />
+                ) : (
+                  <div className="h-9 w-48 border-b border-dotted border-gray-400 mb-1" />
+                )}
+                <div className="font-bold text-[11px]">
+                  ( {displayReporter} )
+                </div>
+                <div className="text-[10px] mt-1 text-gray-800">
+                  {isEn ? "Date: " : "วันที่ "}
+                  {report?.checkDate ? formatDate(report.checkDate) : "........ / ........ / ................"}
+                </div>
+              </div>
             </div>
-            <div className="text-[10px] mt-1 text-gray-800">
-              {isEn ? "Date: " : "วันที่ "}
-              {report?.checkDate ? formatDate(report.checkDate) : "........ / ........ / ................"}
-            </div>
-          </div>
-        </div>
 
-        <div className="p-3 flex flex-col justify-between min-h-[95px]">
-          <div className="font-bold text-[11px]">{isEn ? "Approved By (Manager / Engineer)" : "ผู้ตรวจสอบ / หัวหน้างาน"}</div>
-          <div className="my-auto py-1.5">
-            <div className="font-bold text-[11px]">
-              ( {displayApprover} )
-            </div>
-            <div className="text-[10px] mt-1 text-gray-800">
-              {isEn ? "Date: " : "วันที่ "}
-              {report?.approvedDate ? formatDate(report.approvedDate) : "........ / ........ / ................"}
+            <div className="p-3 flex flex-col justify-between min-h-[105px]">
+              <div className="font-bold text-[11px]">{isEn ? "Approved By (Manager / Engineer)" : "ผู้ตรวจสอบ / หัวหน้างาน"}</div>
+              <div className="my-auto py-1 flex flex-col items-center">
+                {approverSig ? (
+                  <img
+                    src={approverSig}
+                    alt="Approver Signature"
+                    className="h-12 max-w-[180px] object-contain mx-auto mb-0.5"
+                  />
+                ) : (
+                  <div className="h-9 w-48 border-b border-dotted border-gray-400 mb-1" />
+                )}
+                <div className="font-bold text-[11px]">
+                  ( {displayApprover} )
+                </div>
+                <div className="text-[10px] mt-1 text-gray-800">
+                  {isEn ? "Date: " : "วันที่ "}
+                  {report?.approvedDate ? formatDate(report.approvedDate) : "........ / ........ / ................"}
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Embedded Scoped Print Style */}
       <style

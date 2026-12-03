@@ -998,6 +998,95 @@ export default function CheckReportClaimPaper({
 
 
       {/* ───────────────────────────────────────────────────────────
+          8.5 SIGNATURES & APPROVAL
+      ─────────────────────────────────────────────────────────── */}
+      {(() => {
+        const inspectorSig =
+          report?.inspectorSignature ||
+          (report?.diodeMeasurement as any)?.inspectorSignature ||
+          null;
+        const approverSig =
+          report?.approverSignature ||
+          (report?.diodeMeasurement as any)?.approverSignature ||
+          null;
+        const displayApprover = isEn
+          ? translatedData?.approvedByName ||
+            report?.approvedByName ||
+            (report?.diodeMeasurement as any)?.approvedByName ||
+            report?.reportBy ||
+            "......................................................"
+          : report?.approvedByName ||
+            (report?.diodeMeasurement as any)?.approvedByName ||
+            report?.reportBy ||
+            "......................................................";
+        const rawApprovedDate =
+          report?.approvedDate ||
+          (report?.diodeMeasurement as any)?.approvedDate;
+        const approvedDateFormatted = rawApprovedDate
+          ? new Date(rawApprovedDate).toLocaleDateString(
+              isEn ? "en-GB" : "th-TH",
+              { day: "2-digit", month: "2-digit", year: "numeric" }
+            )
+          : "........ / ........ / ................";
+
+        return (
+          <div className="border border-black grid grid-cols-2 text-center text-[10.5px] mt-3 print:break-inside-avoid">
+            <div className="border-r border-black p-2.5 flex flex-col justify-between min-h-[92px]">
+              <div className="font-bold text-[10.5px]">
+                {isEn
+                  ? "Inspected By (Technician)"
+                  : "ผู้ทำรายงาน / ช่างผู้ตรวจเช็ค"}
+              </div>
+              <div className="my-auto py-1 flex flex-col items-center">
+                {inspectorSig ? (
+                  <img
+                    src={inspectorSig}
+                    alt="Inspector Signature"
+                    className="h-11 max-w-[170px] object-contain mx-auto mb-0.5"
+                  />
+                ) : (
+                  <div className="h-8 w-44 border-b border-dotted border-gray-400 mb-1" />
+                )}
+                <div className="font-bold text-[10.5px]">
+                  ( {displayInspector} )
+                </div>
+                <div className="text-[9.5px] mt-0.5 text-slate-700" suppressHydrationWarning>
+                  {isEn ? "Date: " : "วันที่ "}
+                  {checkDateStr}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-2.5 flex flex-col justify-between min-h-[92px]">
+              <div className="font-bold text-[10.5px]">
+                {isEn
+                  ? "Approved By (Supervisor / Manager)"
+                  : "ผู้ตรวจสอบ / หัวหน้างาน"}
+              </div>
+              <div className="my-auto py-1 flex flex-col items-center">
+                {approverSig ? (
+                  <img
+                    src={approverSig}
+                    alt="Approver Signature"
+                    className="h-11 max-w-[170px] object-contain mx-auto mb-0.5"
+                  />
+                ) : (
+                  <div className="h-8 w-44 border-b border-dotted border-gray-400 mb-1" />
+                )}
+                <div className="font-bold text-[10.5px]">
+                  ( {displayApprover} )
+                </div>
+                <div className="text-[9.5px] mt-0.5 text-slate-700" suppressHydrationWarning>
+                  {isEn ? "Date: " : "วันที่ "}
+                  {approvedDateFormatted}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ───────────────────────────────────────────────────────────
           9. FOOTER INFO
       ─────────────────────────────────────────────────────────── */}
       <div className="flex items-center justify-between text-[9px] text-slate-400 mt-3 pt-2 border-t border-slate-200">

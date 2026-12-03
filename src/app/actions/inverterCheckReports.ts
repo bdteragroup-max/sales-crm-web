@@ -174,6 +174,8 @@ export interface InverterCheckReportFormData {
   reportBy?: string;
   approvedByName?: string;
   approvedDate?: string;
+  inspectorSignature?: string | null;
+  approverSignature?: string | null;
   status?: string; // PENDING | CONVERTED_TO_RO | WARRANTY_CLAIM | CLOSED_NO_REPAIR
   companyCode?: string; // TG | TP | TE
   equipmentType?: string; // INVERTER | CONTROL_CABINET | MOTOR | PUMP
@@ -288,6 +290,8 @@ export async function getInverterCheckReports(params?: {
         hasInverterInCabinet,
         approvedByName: diodeMeta.approvedByName || r.reportBy || null,
         approvedDate: diodeMeta.approvedDate || null,
+        inspectorSignature: diodeMeta.inspectorSignature || null,
+        approverSignature: diodeMeta.approverSignature || null,
       };
     });
 
@@ -332,6 +336,8 @@ export async function getInverterCheckReportById(id: string) {
       hasInverterInCabinet,
       approvedByName: diodeMeta.approvedByName || report.reportBy || null,
       approvedDate: diodeMeta.approvedDate || null,
+      inspectorSignature: diodeMeta.inspectorSignature || null,
+      approverSignature: diodeMeta.approverSignature || null,
     };
 
     return { success: true, data: enriched };
@@ -386,6 +392,8 @@ export async function createInverterCheckReport(formData: InverterCheckReportFor
           ...(formData.diodeMeasurement || {}),
           approvedByName: formData.approvedByName || formData.reportBy || undefined,
           approvedDate: formData.approvedDate || undefined,
+          inspectorSignature: formData.inspectorSignature || undefined,
+          approverSignature: formData.approverSignature || undefined,
           ...(formData.hasInverterInCabinet !== undefined
             ? { hasInverter: formData.hasInverterInCabinet }
             : {}),
@@ -431,6 +439,8 @@ export async function createInverterCheckReport(formData: InverterCheckReportFor
         hasInverterInCabinet,
         approvedByName: createdDiodeMeta.approvedByName || report.reportBy || null,
         approvedDate: createdDiodeMeta.approvedDate || null,
+        inspectorSignature: createdDiodeMeta.inspectorSignature || null,
+        approverSignature: createdDiodeMeta.approverSignature || null,
       },
     };
   } catch (error: any) {
@@ -549,6 +559,8 @@ export async function createBatchInverterCheckReports(
               ...(formData.diodeMeasurement || {}),
               approvedByName: formData.approvedByName || formData.reportBy || undefined,
               approvedDate: formData.approvedDate || undefined,
+              inspectorSignature: formData.inspectorSignature || undefined,
+              approverSignature: formData.approverSignature || undefined,
               ...(formData.hasInverterInCabinet !== undefined
                 ? { hasInverter: formData.hasInverterInCabinet }
                 : {}),
@@ -636,6 +648,14 @@ export async function updateInverterCheckReport(id: string, formData: InverterCh
           ...((formData.diodeMeasurement || existing.diodeMeasurement || {}) as any),
           approvedByName: formData.approvedByName !== undefined ? formData.approvedByName : ((existing.diodeMeasurement as any)?.approvedByName || existing.reportBy),
           approvedDate: formData.approvedDate !== undefined ? formData.approvedDate : (existing.diodeMeasurement as any)?.approvedDate,
+          inspectorSignature:
+            formData.inspectorSignature !== undefined
+              ? formData.inspectorSignature || null
+              : ((existing.diodeMeasurement as any)?.inspectorSignature || null),
+          approverSignature:
+            formData.approverSignature !== undefined
+              ? formData.approverSignature || null
+              : ((existing.diodeMeasurement as any)?.approverSignature || null),
           ...(formData.hasInverterInCabinet !== undefined
             ? { hasInverter: formData.hasInverterInCabinet }
             : {}),

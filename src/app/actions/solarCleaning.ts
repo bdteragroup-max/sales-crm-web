@@ -16,6 +16,7 @@ import {
   deriveSolarCleaningStatus,
   findMissingReportPhotoNotes,
   getNeededManagerSigners,
+  isMonitoringOfflineReasonMissing,
   isOverallRemarkMissing,
   isSuperAdminRole,
   normalizeReportData,
@@ -525,6 +526,9 @@ function validateRemarksForSubmittedReport(
     const missingPhotoNotes = findMissingReportPhotoNotes(reportData);
     if (missingPhotoNotes.length > 0) {
       return `กรุณาพิมพ์คำอธิบายใต้รูปถ่ายให้ครบทุกรูปก่อนส่งรายงาน (ยังขาดคำอธิบาย ${missingPhotoNotes.length} รูป)`;
+    }
+    if (isMonitoringOfflineReasonMissing(reportData)) {
+      return 'กรุณาระบุสาเหตุที่ระบบ Monitoring ออฟไลน์ ก่อนส่งรายงาน';
     }
     if (isOverallRemarkMissing(reportData)) {
       return 'กรุณากรอกข้อมูล "ข้อเสนอแนะ / สรุปผลการตรวจสอบระบบโดยรวม" ก่อนส่งรายงาน';

@@ -2,11 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import { createClient as createSupabaseClient, RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
+import { getMyPresenceProfile } from '@/app/actions/presence';
 import {
-  getMyPresenceProfile,
+  DEPARTMENT_DISPLAY_ORDER,
+  resolvePresenceDepartment,
   type PresenceDepartmentKey,
   type PresenceUserProfile,
-} from '@/app/actions/presence';
+} from '@/app/lib/presenceDepartments';
+
+export { DEPARTMENT_DISPLAY_ORDER };
+export type { PresenceDepartmentKey, PresenceUserProfile };
 
 export type OnlineActivityStatus = 'active' | 'idle';
 
@@ -30,19 +35,7 @@ const IDLE_CHECK_INTERVAL_MS = 20 * 1000; // Check idle transition every 20s
 const ACTIVITY_THROTTLE_MS = 10 * 1000; // Throttle DOM activity timestamps to 10s
 const HEARTBEAT_TRACK_MS = 3 * 60 * 1000; // Refresh lastActiveAt on channel every 3m while active
 const PROFILE_STORAGE_TTL_MS = 30 * 60 * 1000; // Cache profile in sessionStorage for 30m
-
-export const DEPARTMENT_DISPLAY_ORDER: PresenceDepartmentKey[] = [
-  'EXEC_ADMIN',
-  'SALES',
-  'MARKETING',
-  'PROJECT',
-  'SERVICE_TECH',
-  'PRODUCTION',
-  'SUPPLY_LOGISTICS',
-  'ACCOUNTING',
-  'BD',
-  'OTHER',
-];
+const PROFILE_STORAGE_PREFIX = 'crm_presence_profile_v2:';
 
 type PresencePayload = PresenceUserProfile & {
   status: OnlineActivityStatus;
@@ -103,7 +96,7 @@ class OnlinePresenceStore {
   private readCachedProfile(userId: string): PresenceUserProfile | null {
     if (typeof window === 'undefined') return null;
     try {
-      const raw = sessionStorage.getItem(`crm_presence_profile_v1:${userId}`);
+      const raw = sessionStorage.getItem(`${PROFILE_STORAGE_PREFIX}${userId}`);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (
@@ -123,7 +116,7 @@ class OnlinePresenceStore {
     if (typeof window === 'undefined') return;
     try {
       sessionStorage.setItem(
-        `crm_presence_profile_v1:${userId}`,
+        `${PROFILE_STORAGE_PREFIX}${userId}`,
         JSON.stringify({ data, ts: Date.now() })
       );
     } catch {
@@ -314,16 +307,29 @@ class OnlinePresenceStore {
         const chosen = bestMeta || metas[0];
         if (!chosen || !chosen.fullName) continue;
 
+        // Re-classify on the client so even remote tabs still broadcasting v1 payloads
+        // (where compound hrDept="ขายและการตลาด" mislabeled Sales as Marketing)
+        // are immediately placed into the right department without waiting for tab reload.
+        const normalizedDept = resolvePresenceDepartment({
+          role: chosen.role || '',
+          hrTitle: chosen.positionLabel || '',
+          hrDept:
+            chosen.deptKey === 'MARKETING' ||
+            chosen.deptLabel === 'กำลังโหลดข้อมูล...'
+              ? ''
+              : chosen.deptLabel || '',
+        });
+
         mergedByUser.set(chosen.userId || key, {
           userId: chosen.userId || key,
           employeeId: chosen.employeeId || '',
           fullName: chosen.fullName,
-          nickname: chosen.nickname || null,
+          nickname: chosen.nickname === '-' ? null : chosen.nickname || null,
           role: chosen.role || 'พนักงาน',
           positionLabel: chosen.positionLabel || chosen.role || 'พนักงาน',
           branch: chosen.branch || null,
-          deptKey: chosen.deptKey || 'OTHER',
-          deptLabel: chosen.deptLabel || 'แผนกอื่นๆ',
+          deptKey: normalizedDept.deptKey,
+          deptLabel: normalizedDept.deptLabel,
           status: hasActiveTab ? 'active' : 'idle',
           lastActiveAt: latestActiveAt || now,
           onlineAt: earliestOnlineAt,

@@ -45,6 +45,7 @@ interface CreditSettingsClientProps {
   initialSummary: CreditSettingsSummary;
   initialSearch?: string;
   initialCustomerParam?: string;
+  canAccessAccountingDashboard?: boolean;
 }
 
 function formatCurrency(amount: number | null | undefined) {
@@ -65,7 +66,8 @@ export default function CreditSettingsClient({
   initialItems,
   initialSummary,
   initialSearch = "",
-  initialCustomerParam = ""
+  initialCustomerParam = "",
+  canAccessAccountingDashboard = true,
 }: CreditSettingsClientProps) {
   const [items, setItems] = useState<CustomerCreditSettingDTO[]>(initialItems);
   const [summary, setSummary] = useState<CreditSettingsSummary>(initialSummary);
@@ -253,13 +255,15 @@ export default function CreditSettingsClient({
             <RefreshCw className={`w-4 h-4 ${isPending ? "animate-spin text-blue-600" : ""}`} />
           </button>
 
-          <Link
-            href="/accounting/dashboard"
-            className="px-4 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 bg-white text-slate-700 hover:text-slate-900 text-xs font-bold shadow-2xs hover:shadow-xs transition-all flex items-center gap-2"
-          >
-            <LayoutDashboard className="w-4 h-4 text-slate-500" />
-            กลับแดชบอร์ดบัญชี
-          </Link>
+          {canAccessAccountingDashboard && (
+            <Link
+              href="/accounting/dashboard"
+              className="px-4 py-2.5 rounded-xl border border-slate-200 hover:border-slate-300 bg-white text-slate-700 hover:text-slate-900 text-xs font-bold shadow-2xs hover:shadow-xs transition-all flex items-center gap-2"
+            >
+              <LayoutDashboard className="w-4 h-4 text-slate-500" />
+              กลับแดชบอร์ดบัญชี
+            </Link>
+          )}
 
           <button
             onClick={handleOpenAddModal}

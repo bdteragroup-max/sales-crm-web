@@ -67,6 +67,7 @@ const executiveNav = [
 
   // ── 4. Finance, Procurement & Rewards ──
   { icon: DollarSign, label: 'แดชบอร์ดการเงิน/บัญชี (Finance & Accounting)', href: '/accounting/dashboard' },
+  { icon: ShieldCheck, label: 'ตั้งค่าเครดิตลูกค้า (Credit Settings)', href: '/accounting/credit-settings' },
   { icon: FileSignature, label: 'รับใบส่งมอบงานจากเซลล์ (วางบิล/บัญชี)', href: '/accounting/delivery-handovers' },
   { icon: Receipt, label: 'ขอเบิกจ่ายเงิน (Payment Request)', href: '/accounting/payment-requests/new' },
   { icon: FileCheck, label: 'ทะเบียนขอจ่ายเงิน (Payment Requests)', href: '/accounting/payment-requests' },
@@ -320,6 +321,7 @@ export default function SidebarClient(props: SidebarProps) {
       { icon: LayoutDashboard, label: 'ภาพรวมโครงการ (Projects Dashboard)', href: '/projects/dashboard' },
       { icon: FolderOpen, label: 'จัดการโครงการ (Projects)', href: '/projects' },
       { icon: Package, label: 'สถานะคำสั่งผลิต', href: '/orders' },
+      { icon: ShieldCheck, label: 'ตั้งค่าเครดิตลูกค้า (Credit Settings)', href: '/accounting/credit-settings' },
     ];
     const surveyIdx = managerNav.findIndex(item => item.href === '/sales/surveys');
     const managerWithOpsNav =

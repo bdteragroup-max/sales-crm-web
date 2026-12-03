@@ -612,31 +612,61 @@ export default function CrInspectionPaper({ report, className = "" }: CrInspecti
         )}
       </div>
 
-      {/* Signature Section - Typed names */}
-      <div className="border border-black grid grid-cols-2 text-center text-[11px] mt-4 print:break-inside-avoid">
-        <div className="border-r border-black p-3 flex flex-col justify-between min-h-[90px]">
-          <div className="font-bold">ผู้ทำรายงาน / ช่างผู้ตรวจเช็ค (Inspector)</div>
-          <div className="my-auto py-1">
-            <div className="font-bold">
-              ( {report?.inspectorName || "......................................................"} )
+      {/* Signature Section */}
+      {(() => {
+        const inspectorSig =
+          report?.inspectorSignature ||
+          (report?.diodeMeasurement as any)?.inspectorSignature ||
+          null;
+        const approverSig =
+          report?.approverSignature ||
+          (report?.diodeMeasurement as any)?.approverSignature ||
+          null;
+        return (
+          <div className="border border-black grid grid-cols-2 text-center text-[11px] mt-4 print:break-inside-avoid">
+            <div className="border-r border-black p-3 flex flex-col justify-between min-h-[105px]">
+              <div className="font-bold">ผู้ทำรายงาน / ช่างผู้ตรวจเช็ค (Inspector)</div>
+              <div className="my-auto py-1 flex flex-col items-center">
+                {inspectorSig ? (
+                  <img
+                    src={inspectorSig}
+                    alt="Inspector Signature"
+                    className="h-12 max-w-[180px] object-contain mx-auto mb-0.5"
+                  />
+                ) : (
+                  <div className="h-9 w-48 border-b border-dotted border-gray-400 mb-1" />
+                )}
+                <div className="font-bold">
+                  ( {report?.inspectorName || "......................................................"} )
+                </div>
+                <div className="text-[10.5px] mt-1 text-gray-800">วันที่ {checkDateStr}</div>
+              </div>
             </div>
-            <div className="text-[10.5px] mt-1 text-gray-800">วันที่ {checkDateStr}</div>
+            <div className="p-3 flex flex-col justify-between min-h-[105px]">
+              <div className="font-bold">ผู้ตรวจสอบ / หัวหน้างาน (Approved By)</div>
+              <div className="my-auto py-1 flex flex-col items-center">
+                {approverSig ? (
+                  <img
+                    src={approverSig}
+                    alt="Approver Signature"
+                    className="h-12 max-w-[180px] object-contain mx-auto mb-0.5"
+                  />
+                ) : (
+                  <div className="h-9 w-48 border-b border-dotted border-gray-400 mb-1" />
+                )}
+                <div className="font-bold">
+                  ( {report?.approvedByName || report?.reportBy || "......................................................"} )
+                </div>
+                <div className="text-[10.5px] mt-1 text-gray-800">
+                  {report?.approvedDate
+                    ? new Date(report.approvedDate).toLocaleDateString("th-TH")
+                    : "วันที่ ........ / ........ / ................"}
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-        <div className="p-3 flex flex-col justify-between min-h-[90px]">
-          <div className="font-bold">ผู้ตรวจสอบ / หัวหน้างาน (Approved By)</div>
-          <div className="my-auto py-1">
-            <div className="font-bold">
-              ( {report?.approvedByName || report?.reportBy || "......................................................"} )
-            </div>
-            <div className="text-[10.5px] mt-1 text-gray-800">
-              {report?.approvedDate
-                ? new Date(report.approvedDate).toLocaleDateString("th-TH")
-                : "วันที่ ........ / ........ / ................"}
-            </div>
-          </div>
-        </div>
-      </div>
+        );
+      })()}
     </div>
   );
 }

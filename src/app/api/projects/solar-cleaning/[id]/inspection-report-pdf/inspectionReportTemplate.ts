@@ -1,14 +1,18 @@
 import {
   DEFAULT_REPORT_TITLE,
   DEFAULT_VISUAL_CHECK_ITEMS,
+  REPORT_SECTION_META,
+  REPORT_SECTION_ORDER,
+  computeReportSectionNumbers,
   countReportPhotos,
   formatCleaningDateBkk,
   formatCleaningDateSlashBe,
   formatCleaningDateTimeBkk,
   normalizeReportData,
-  resolveElectricalChecks,
+  resolveEnabledReportSections,
   resolveManagerSignConfig,
   type InspectionPassStatus,
+  type MonitoringConnectionStatus,
   type SolarCleaningRecord,
 } from '@/app/lib/solarCleaningConfig';
 import { getSurveyCompanyMeta, type SurveyCompanyCode } from '@/app/lib/surveyMetadata';
@@ -79,6 +83,21 @@ function renderPassStamp(
     : `<span class="status-stamp fail">&#10007; RESULT: NOT PASS</span>`;
 }
 
+function renderMonitoringStamp(
+  status?: MonitoringConnectionStatus | string | null,
+  onDark = false
+): string {
+  const isOnline = String(status || 'ONLINE').toUpperCase() !== 'OFFLINE';
+  if (onDark) {
+    return isOnline
+      ? `<span class="status-stamp dark-pass">&#10003; STATUS: ONLINE</span>`
+      : `<span class="status-stamp dark-fail">&#10007; STATUS: OFFLINE</span>`;
+  }
+  return isOnline
+    ? `<span class="status-stamp pass">&#10003; ออนไลน์ (ONLINE)</span>`
+    : `<span class="status-stamp fail">&#10007; ออฟไลน์ (OFFLINE)</span>`;
+}
+
 export function generateInspectionReportPdfHtml(
   record: Partial<SolarCleaningRecord>,
   assets: InspectionReportPdfAssets = {}
@@ -94,32 +113,65 @@ export function generateInspectionReportPdfHtml(
   };
 
   const reportTitle = (r.reportTitle || '').trim() || DEFAULT_REPORT_TITLE;
-  const effectiveDate = r.reportDate || r.inspectionDate;
-  const coverDateLong = effectiveDate ? formatCleaningDateBkk(effectiveDate, true) : '-';
-  const coverDateSlash = effectiveDate ? formatCleaningDateSlashBe(effectiveDate) : '-';
+  const inspectionDateLong = r.inspectionDate
+    ? formatCleaningDateBkk(r.inspectionDate, true)
+    : '-';
+  const reportIssueDate = r.reportDate || r.inspectionDate;
+  const coverDateSlash = reportIssueDate ? formatCleaningDateSlashBe(reportIssueDate) : '-';
   const printTime = formatCleaningDateTimeBkk(new Date());
   const totalPhotos = countReportPhotos(report);
   const isOverallPass = String(r.overallResult || 'PASS').toUpperCase() !== 'NOT_PASS';
 
-  const { includeAc, includeDc } = resolveElectricalChecks(report.electricalCheckMode);
-  let nextSecNo = 3;
-  const acSecNo = includeAc ? String(nextSecNo++).padStart(2, '0') : '';
-  const dcVoltSecNo = includeDc ? String(nextSecNo++).padStart(2, '0') : '';
-  const dcCurrSecNo = includeDc ? String(nextSecNo++).padStart(2, '0') : '';
-  const thermoSecNo = String(nextSecNo++).padStart(2, '0');
-  const finalSecNo = String(nextSecNo++).padStart(2, '0');
+  const enabled = resolveEnabledReportSections(report);
+  const nums = computeReportSectionNumbers(report);
+  const customSections = report.customSections || [];
 
-  const electricalModeSummary =
-    includeAc && includeDc
-      ? 'AC &amp; DC Systems'
-      : includeAc
-      ? 'AC Output System'
-      : 'DC String System';
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const cleaningSecNo = enabled.cleaning ? pad2(nums.cleaning) : '';
+  const visualSecNo = enabled.visualInspection ? pad2(nums.visualInspection) : '';
+  const acSecNo = enabled.acVoltage ? pad2(nums.acVoltage) : '';
+  const dcVoltSecNo = enabled.dcVoltage ? pad2(nums.dcVoltage) : '';
+  const dcCurrSecNo = enabled.dcCurrent ? pad2(nums.dcCurrent) : '';
+  const thermoSecNo = enabled.thermoScan ? pad2(nums.thermoScan) : '';
+  const monitoringSecNo = enabled.monitoring ? pad2(nums.monitoring) : '';
+  const finalSecNo = enabled.systemTestSummary ? pad2(nums.systemTestSummary) : '';
+
+  const hasAnyElectricalCheck =
+    enabled.acVoltage || enabled.dcVoltage || enabled.dcCurrent;
+  const electricalModeSummary = (() => {
+    const hasAc = enabled.acVoltage;
+    const hasDcV = enabled.dcVoltage;
+    const hasDcI = enabled.dcCurrent;
+    if (hasAc && (hasDcV || hasDcI)) return 'AC &amp; DC Systems';
+    if (hasAc) return 'AC Output System';
+    if (hasDcV && hasDcI) return 'DC Voltage &amp; Current Systems';
+    if (hasDcV) return 'DC Voltage System';
+    if (hasDcI) return 'DC Current System';
+    return '';
+  })();
   const inverterCount = Math.max(
-    includeAc ? report.acVoltageSystems.length : 0,
-    includeDc ? report.dcVoltageSystems.length : 0,
-    includeDc ? report.dcCurrentSystems.length : 0
+    enabled.acVoltage ? report.acVoltageSystems.length : 0,
+    enabled.dcVoltage ? report.dcVoltageSystems.length : 0,
+    enabled.dcCurrent ? report.dcCurrentSystems.length : 0
   );
+
+  const activeScopeLabels = [
+    ...REPORT_SECTION_ORDER.filter(
+      (k) => k !== 'systemTestSummary' && enabled[k]
+    ).map((k) => REPORT_SECTION_META[k].shortLabel),
+    ...customSections.map((cs) => (cs.title || '').trim()).filter(Boolean),
+  ];
+
+  const subtitleParts: string[] = ['PREVENTIVE MAINTENANCE'];
+  if (enabled.cleaning) subtitleParts.push('CLEANING');
+  if (hasAnyElectricalCheck) {
+    subtitleParts.push('ELECTRICAL TESTING');
+  } else if (enabled.visualInspection) {
+    subtitleParts.push('VISUAL INSPECTION');
+  }
+  if (enabled.thermoScan) subtitleParts.push('THERMOGRAPHY');
+  if (enabled.monitoring) subtitleParts.push('MONITORING');
+  const dynamicEngSubtitle = `${subtitleParts.join(', ')} REPORT`;
 
   const fontFaceCss = `
     ${
@@ -776,6 +828,23 @@ export function generateInspectionReportPdfHtml(
       font-weight: 700;
       color: #111827;
     }
+    .offline-reason-box {
+      border: 1px solid #fca5a5;
+      border-left: 4px solid #b91c1c;
+      background: #fef2f2;
+      padding: 8px 10px;
+      margin-bottom: 9px;
+      font-size: 11px;
+      color: #111827;
+      break-inside: avoid;
+    }
+    .offline-reason-title {
+      font-size: 9.8px;
+      font-weight: 700;
+      color: #b91c1c;
+      letter-spacing: 0.4px;
+      margin-bottom: 3px;
+    }
 
     /* Overall Certification & Dual Executive Sign-off */
     .final-block {
@@ -986,7 +1055,7 @@ export function generateInspectionReportPdfHtml(
         <h1 class="cover-main-title">${esc(reportTitle)}</h1>
         <div class="cover-title-rule"></div>
         <div class="cover-eng-subtitle">
-          PREVENTIVE MAINTENANCE, CLEANING, ELECTRICAL TESTING &amp; THERMOGRAPHY REPORT
+          ${esc(dynamicEngSubtitle)}
         </div>
       </div>
 
@@ -1013,28 +1082,55 @@ export function generateInspectionReportPdfHtml(
             <td class="lbl">กำลังการผลิตรวม</td>
             <td class="val"><strong>${esc(r.systemSizeKwp || '-')}</strong></td>
             <td class="lbl">วันที่เข้าดำเนินการ</td>
-            <td class="val">${esc(coverDateLong)}</td>
+            <td class="val">${esc(inspectionDateLong)}</td>
           </tr>
           <tr>
-            <td class="lbl">ขอบเขตตรวจระบบไฟฟ้า</td>
-            <td class="val">${electricalModeSummary}${inverterCount > 0 ? ` (${inverterCount} เครื่อง)` : ''}</td>
+            ${
+              hasAnyElectricalCheck
+                ? `<td class="lbl">ขอบเขตตรวจระบบไฟฟ้า</td>
+                   <td class="val">${electricalModeSummary}${inverterCount > 0 ? ` (${inverterCount} เครื่อง)` : ''}</td>`
+                : `<td class="lbl">ขอบเขตหัวข้อที่ดำเนินการ</td>
+                   <td class="val">${esc(activeScopeLabels.join(', ') || '-')}</td>`
+            }
             <td class="lbl">จำนวนภาพประกอบ</td>
             <td class="val">${totalPhotos} รูปถ่าย</td>
           </tr>
-          <tr>
-            <td class="lbl">Visual Inspection</td>
-            <td class="val">
-              <span class="${report.visualInspection.status === 'NOT_PASS' ? 'summary-fail-txt' : 'summary-pass-txt'}">
-                ${report.visualInspection.status === 'NOT_PASS' ? 'NOT PASS' : 'PASS (ปกติ)'}
-              </span>
-            </td>
-            <td class="lbl">สรุปผลโดยรวม</td>
-            <td class="val">
-              <span class="${isOverallPass ? 'summary-pass-txt' : 'summary-fail-txt'}">
-                ${isOverallPass ? 'PASS (ผ่านเกณฑ์)' : 'NOT PASS (ไม่ผ่าน)'}
-              </span>
-            </td>
-          </tr>
+          ${
+            enabled.visualInspection && enabled.systemTestSummary
+              ? `<tr>
+                   <td class="lbl">Visual Inspection</td>
+                   <td class="val">
+                     <span class="${report.visualInspection.status === 'NOT_PASS' ? 'summary-fail-txt' : 'summary-pass-txt'}">
+                       ${report.visualInspection.status === 'NOT_PASS' ? 'NOT PASS' : 'PASS (ปกติ)'}
+                     </span>
+                   </td>
+                   <td class="lbl">สรุปผลโดยรวม</td>
+                   <td class="val">
+                     <span class="${isOverallPass ? 'summary-pass-txt' : 'summary-fail-txt'}">
+                       ${isOverallPass ? 'PASS (ผ่านเกณฑ์)' : 'NOT PASS (ไม่ผ่าน)'}
+                     </span>
+                   </td>
+                 </tr>`
+              : enabled.visualInspection
+              ? `<tr>
+                   <td class="lbl">Visual Inspection</td>
+                   <td colspan="3" class="val">
+                     <span class="${report.visualInspection.status === 'NOT_PASS' ? 'summary-fail-txt' : 'summary-pass-txt'}">
+                       ${report.visualInspection.status === 'NOT_PASS' ? 'NOT PASS' : 'PASS (ปกติ)'}
+                     </span>
+                   </td>
+                 </tr>`
+              : enabled.systemTestSummary
+              ? `<tr>
+                   <td class="lbl">สรุปผลโดยรวม</td>
+                   <td colspan="3" class="val">
+                     <span class="${isOverallPass ? 'summary-pass-txt' : 'summary-fail-txt'}">
+                       ${isOverallPass ? 'PASS (ผ่านเกณฑ์)' : 'NOT PASS (ไม่ผ่าน)'}
+                     </span>
+                   </td>
+                 </tr>`
+              : ''
+          }
           <tr>
             <td class="lbl">คณะผู้เข้าตรวจเช็ค</td>
             <td colspan="3" class="val">${esc(r.inspectorNames || '-')}</td>
@@ -1051,22 +1147,30 @@ export function generateInspectionReportPdfHtml(
         <div class="cover-qa-tag">OFFICIAL ENGINEERING SERVICE REPORT &bull; PREPARED FOR CLIENT SUBMISSION</div>
       </div>
       <div style="text-align: right;">
-        ${renderPassStamp(r.overallResult)}
+        ${enabled.systemTestSummary ? renderPassStamp(r.overallResult) : ''}
       </div>
     </div>
   </div>
 
-  <!-- ═══ SECTION 1: CLEANING PV SOLAR ═══ -->
+  ${
+    enabled.cleaning
+      ? `
+  <!-- ═══ SECTION ${cleaningSecNo}: CLEANING PV SOLAR ═══ -->
   <div class="report-section">
-    ${renderSectionBanner('01', 'Cleaning PV Solar', 'ภาพถ่ายการล้างทำความสะอาดแผงโซลาร์เซลล์')}
-    ${renderCleaningSubBlock('1.1 ภาพแผงก่อนดำเนินการล้างทำความสะอาด (Before Cleaning)', report.cleaningBefore.photos, report.cleaningBefore.remark, report.cleaningBefore.photoNotes)}
-    ${renderCleaningSubBlock('1.2 ภาพรวมระหว่างการปฏิบัติงาน (During Cleaning)', report.cleaningDuring.photos, report.cleaningDuring.remark, report.cleaningDuring.photoNotes)}
-    ${renderCleaningSubBlock('1.3 ภาพหลังจากทำความสะอาดแผง (After Cleaning)', report.cleaningAfter.photos, report.cleaningAfter.remark, report.cleaningAfter.photoNotes)}
-  </div>
+    ${renderSectionBanner(cleaningSecNo, 'Cleaning PV Solar', 'ภาพถ่ายการล้างทำความสะอาดแผงโซลาร์เซลล์')}
+    ${renderCleaningSubBlock(`${nums.cleaning}.1 ภาพแผงก่อนดำเนินการล้างทำความสะอาด (Before Cleaning)`, report.cleaningBefore.photos, report.cleaningBefore.remark, report.cleaningBefore.photoNotes)}
+    ${renderCleaningSubBlock(`${nums.cleaning}.2 ภาพรวมระหว่างการปฏิบัติงาน (During Cleaning)`, report.cleaningDuring.photos, report.cleaningDuring.remark, report.cleaningDuring.photoNotes)}
+    ${renderCleaningSubBlock(`${nums.cleaning}.3 ภาพหลังจากทำความสะอาดแผง (After Cleaning)`, report.cleaningAfter.photos, report.cleaningAfter.remark, report.cleaningAfter.photoNotes)}
+  </div>`
+      : ''
+  }
 
-  <!-- ═══ SECTION 2: VISUAL INSPECTION ═══ -->
+  ${
+    enabled.visualInspection
+      ? `
+  <!-- ═══ SECTION ${visualSecNo}: VISUAL INSPECTION ═══ -->
   <div class="report-section">
-    ${renderSectionBanner('02', 'Visual Inspection', 'ตรวจสอบสภาพโดยรวมของอุปกรณ์ในระบบไฟฟ้า', renderPassStamp(report.visualInspection.status, true))}
+    ${renderSectionBanner(visualSecNo, 'Visual Inspection', 'ตรวจสอบสภาพโดยรวมของอุปกรณ์ในระบบไฟฟ้า', renderPassStamp(report.visualInspection.status, true))}
     <div class="sub-block ${report.visualInspection.photos.length <= 4 ? 'keep-together' : ''}">
       <div class="sub-head">
         <span class="sub-head-title">
@@ -1131,10 +1235,12 @@ export function generateInspectionReportPdfHtml(
         ${renderRemarkBox(report.visualInspection.remark)}
       </div>
     </div>
-  </div>
+  </div>`
+      : ''
+  }
 
   ${
-    includeAc
+    enabled.acVoltage
       ? `
   <!-- ═══ SECTION ${acSecNo}: AC VOLTAGE SYSTEM ═══ -->
   <div class="report-section">
@@ -1179,7 +1285,7 @@ export function generateInspectionReportPdfHtml(
   }
 
   ${
-    includeDc
+    enabled.dcVoltage
       ? `
   <!-- ═══ SECTION ${dcVoltSecNo}: DC VOLTAGE SYSTEM ═══ -->
   <div class="report-section">
@@ -1219,8 +1325,13 @@ export function generateInspectionReportPdfHtml(
     `
       )
       .join('')}
-  </div>
+  </div>`
+      : ''
+  }
 
+  ${
+    enabled.dcCurrent
+      ? `
   <!-- ═══ SECTION ${dcCurrSecNo}: DC CURRENT SYSTEM ═══ -->
   <div class="report-section">
     ${renderSectionBanner(dcCurrSecNo, 'DC Current System', 'ผลการวัดกระแสไฟฟ้า DC Input เข้าสู่ Inverter')}
@@ -1263,6 +1374,9 @@ export function generateInspectionReportPdfHtml(
       : ''
   }
 
+  ${
+    enabled.thermoScan
+      ? `
   <!-- ═══ SECTION ${thermoSecNo}: THERMO SCAN CHECK ═══ -->
   <div class="report-section">
     ${renderSectionBanner(thermoSecNo, 'Thermo Scan Check', 'การตรวจวัดอุณหภูมิอุปกรณ์ด้วยกล้องอินฟราเรด')}
@@ -1293,10 +1407,107 @@ export function generateInspectionReportPdfHtml(
     `
       )
       .join('')}
-  </div>
+  </div>`
+      : ''
+  }
 
-  <!-- ═══ SECTION ${finalSecNo}: SYSTEM TEST RESULTS & DUAL EXECUTIVE CERTIFICATION ═══ -->
+  ${
+    enabled.monitoring
+      ? `
+  <!-- ═══ SECTION ${monitoringSecNo}: MONITORING ═══ -->
+  <div class="report-section">
+    ${renderSectionBanner(
+      monitoringSecNo,
+      'Monitoring',
+      'ตรวจสอบระบบติดตามการทำงานและการเชื่อมต่อออนไลน์',
+      renderMonitoringStamp(report.monitoring.status, true)
+    )}
+    <div class="sub-block ${report.monitoring.photos.length <= 4 ? 'keep-together' : ''}">
+      <div class="sub-head">
+        <span class="sub-head-title">
+          <span class="sub-dot"></span>
+          <span>ผลการตรวจสอบสถานะระบบ Monitoring &amp; ภาพหน้าจอการทำงาน</span>
+        </span>
+        ${renderMonitoringStamp(report.monitoring.status)}
+      </div>
+      <div class="sub-body">
+        <table class="meas-table">
+          <thead>
+            <tr>
+              <th style="text-align: left;">รายการตรวจสอบ (Monitoring Check)</th>
+              <th style="text-align: right;">สถานะการเชื่อมต่อ (Connection Status)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="m-lbl">สถานะการเชื่อมต่อระบบ Monitoring (Online / Offline)</td>
+              <td class="m-val" style="color: ${
+                report.monitoring.status === 'OFFLINE' ? '#b91c1c' : '#15803d'
+              };">
+                ${
+                  report.monitoring.status === 'OFFLINE'
+                    ? '&#10007; ออฟไลน์ (OFFLINE)'
+                    : '&#10003; ออนไลน์ (ONLINE)'
+                }
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        ${
+          report.monitoring.status === 'OFFLINE'
+            ? `<div class="offline-reason-box">
+                 <div class="offline-reason-title">สาเหตุที่ระบบ Monitoring ออฟไลน์ (OFFLINE REASON)</div>
+                 <div class="remark-text">${escMultiline(report.monitoring.offlineReason)}</div>
+               </div>`
+            : ''
+        }
+        ${renderPhotoRows(report.monitoring.photos, 'Monitoring', report.monitoring.photoNotes)}
+        ${renderRemarkBox(report.monitoring.remark)}
+      </div>
+    </div>
+  </div>`
+      : ''
+  }
+
+  ${customSections
+    .map((cs) => {
+      const cSecNo = pad2(nums.customById[cs.id] || 0);
+      return `
+  <!-- ═══ SECTION ${cSecNo}: CUSTOM SECTION ═══ -->
+  <div class="report-section">
+    ${renderSectionBanner(
+      cSecNo,
+      cs.title || 'หัวข้อตรวจสอบเพิ่มเติม',
+      cs.subtitle || 'รายละเอียดผลการตรวจสอบ',
+      cs.hasStatus ? renderPassStamp(cs.status, true) : ''
+    )}
+    <div class="sub-block ${cs.photos.length <= 4 ? 'keep-together' : ''}">
+      <div class="sub-head">
+        <span class="sub-head-title">
+          <span class="sub-dot"></span>
+          <span>${esc(cs.title || 'หัวข้อตรวจสอบเพิ่มเติม')}${cs.subtitle ? ` — ${esc(cs.subtitle)}` : ''}</span>
+        </span>
+        ${cs.hasStatus ? renderPassStamp(cs.status) : `<span class="sub-count">${cs.photos.length} PHOTOS</span>`}
+      </div>
+      <div class="sub-body">
+        ${
+          (cs.description || '').trim()
+            ? `<div class="neta-box"><div>${escMultiline(cs.description)}</div></div>`
+            : ''
+        }
+        ${renderPhotoRows(cs.photos, cs.title || 'Custom Section', cs.photoNotes)}
+        ${renderRemarkBox(cs.remark)}
+      </div>
+    </div>
+  </div>`;
+    })
+    .join('')}
+
+  <!-- ═══ SYSTEM TEST RESULTS & EXECUTIVE CERTIFICATION ═══ -->
   <div class="final-block">
+    ${
+      enabled.systemTestSummary
+        ? `
     <div class="section-banner" style="margin-bottom: 0;">
       <div class="section-banner-left">
         <div class="sec-num-badge">${finalSecNo}</div>
@@ -1332,7 +1543,17 @@ export function generateInspectionReportPdfHtml(
       <div class="result-big ${isOverallPass ? 'pass' : 'fail'}">
         ${isOverallPass ? 'PASS' : 'NOT PASS'}
       </div>
-    </div>
+    </div>`
+        : `
+    <div class="section-banner" style="margin-bottom: 0;">
+      <div class="section-banner-left">
+        <div>
+          <div class="banner-eyebrow">REPORT CERTIFICATION &bull; EXECUTIVE REVIEW</div>
+          <div class="banner-title">การลงนามตรวจสอบและรับรองรายงาน</div>
+        </div>
+      </div>
+    </div>`
+    }
 
     ${(() => {
       const { mode: signMode } = resolveManagerSignConfig(report.managerSignMode);
