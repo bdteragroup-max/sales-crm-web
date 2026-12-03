@@ -432,7 +432,9 @@ export async function reassignTicket(ticketId: string, newAssigneeId: string) {
     if (!existing) return { success: false, error: "Ticket not found" };
 
     const newAssignee = await prisma.user.findUnique({ where: { id: newAssigneeId } });
-    if (!newAssignee) return { success: false, error: "New assignee not found" };
+    if (!newAssignee || !newAssignee.isActive) {
+      return { success: false, error: "ไม่พบพนักงานผู้รับผิดชอบ หรือพนักงานพ้นสภาพการทำงานแล้ว" };
+    }
 
     const updated = await prisma.supportTicket.update({
       where: { id: ticketId },
@@ -515,31 +517,47 @@ export async function getBdWorkloadSummary(filterOptions?: { startDate?: Date, e
       return { success: false, error: "Unauthorized role for TV dashboard / reports" };
     }
 
-    // 2. Fetch all users involved in BD (role OR project members/owners)
-    const bdProjectUsers = await prisma.bDProject.findMany({
-      where: { OR: [{ ownerId: { not: null } }, { members: { some: {} } }] },
-      select: { ownerId: true, members: { select: { id: true } } },
-    });
+    // 2. Fetch active BD users + any inactive users who still hold unresolved tickets or active BD projects
+    const [bdProjectUsers, unresolvedTicketUsers] = await Promise.all([
+      prisma.bDProject.findMany({
+        where: {
+          status: { in: ['IN_PROGRESS', 'PENDING_REVIEW'] },
+          OR: [{ ownerId: { not: null } }, { members: { some: {} } }],
+        },
+        select: { ownerId: true, members: { select: { id: true } } },
+      }),
+      prisma.supportTicket.findMany({
+        where: { assigneeId: { not: null }, status: { not: 'RESOLVED' } },
+        select: { assigneeId: true },
+        distinct: ['assigneeId'],
+      }),
+    ]);
 
-    const projectUserIds = new Set<string>();
+    const activeWorkUserIds = new Set<string>();
     bdProjectUsers.forEach(p => {
-      if (p.ownerId) projectUserIds.add(p.ownerId);
-      p.members.forEach(m => projectUserIds.add(m.id));
+      if (p.ownerId) activeWorkUserIds.add(p.ownerId);
+      p.members.forEach(m => activeWorkUserIds.add(m.id));
+    });
+    unresolvedTicketUsers.forEach(t => {
+      if (t.assigneeId) activeWorkUserIds.add(t.assigneeId);
     });
 
-    const ownerIds = Array.from(projectUserIds);
+    const ownerIds = Array.from(activeWorkUserIds);
 
     const bdUsers = await prisma.user.findMany({
       where: {
-        isActive: true,
         OR: [
-          { role: { in: ['Business Development', 'BD Intern'] } },
+          {
+            isActive: true,
+            role: { in: ['Business Development', 'BD Intern'] },
+          },
           { id: { in: ownerIds } }
         ]
       },
       select: {
         id: true,
         fullName: true,
+        isActive: true,
       },
       orderBy: {
         fullName: 'asc'
@@ -646,7 +664,7 @@ export async function getBdWorkloadSummary(filterOptions?: { startDate?: Date, e
 
       return {
         id: bd.id,
-        name: bd.fullName,
+        name: bd.isActive ? bd.fullName : `${bd.fullName} (พ้นสภาพ)`,
         total: totalUnresolved,
         waiting,
         inProgress,

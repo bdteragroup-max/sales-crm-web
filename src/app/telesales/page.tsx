@@ -50,40 +50,48 @@ export default async function TelesalesPage({ searchParams }: PageProps) {
   
   if (isSuperAdmin || isManager) {
     let subEmpIds: string[] = [];
+    let allSubEmpIds: string[] = [];
     if (user && user.employeeId) {
-      subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId);
+      [subEmpIds, allSubEmpIds] = await Promise.all([
+        getRecursiveSubordinateEmpIds(user.employeeId),
+        getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true }),
+      ]);
     }
 
     if (isSuperAdmin || isMarketingManager) {
-      // Super admin or Marketing manager sees everyone
+      // Super admin or Marketing manager: active dropdown options, but see all records (including remaining callbacks of resigned staff)
       const teamUsers = await prisma.user.findMany({
         where: { isActive: true },
-        select: { id: true, fullName: true, role: true }
+        select: { id: true, fullName: true, role: true },
+        orderBy: { fullName: 'asc' }
       });
       salesReps = teamUsers;
-      const subUserIds = teamUsers.map(u => u.id);
-      roleWhere = {
-        OR: [
-          { userId: { in: subUserIds } },
-          { userId: user?.id || 'NO_USER' },
-          { userId: null }
-        ]
-      };
-      if (isSuperAdmin) {
-        roleWhere = {}; // see all
-      }
+      roleWhere = {}; // see all
     } else {
-      const teamUsers = await prisma.user.findMany({
-        where: { 
-          OR: [
-            { employeeId: { in: subEmpIds } },
-            { employeeSale: { teamLeader: user?.fullName || '' } }
-          ]
-        },
-        select: { id: true, fullName: true, role: true }
-      });
-      salesReps = teamUsers;
-      const subUserIds = teamUsers.map(u => u.id);
+      const [activeTeamUsers, allTeamUsers] = await Promise.all([
+        prisma.user.findMany({
+          where: { 
+            isActive: true,
+            OR: [
+              { employeeId: { in: subEmpIds } },
+              { employeeSale: { teamLeader: user?.fullName || '' } }
+            ]
+          },
+          select: { id: true, fullName: true, role: true },
+          orderBy: { fullName: 'asc' }
+        }),
+        prisma.user.findMany({
+          where: { 
+            OR: [
+              { employeeId: { in: allSubEmpIds } },
+              { employeeSale: { teamLeader: user?.fullName || '' } }
+            ]
+          },
+          select: { id: true }
+        }),
+      ]);
+      salesReps = activeTeamUsers;
+      const subUserIds = Array.from(new Set([...activeTeamUsers.map(u => u.id), ...allTeamUsers.map(u => u.id)]));
       roleWhere = {
         OR: [
           { userId: { in: subUserIds } },

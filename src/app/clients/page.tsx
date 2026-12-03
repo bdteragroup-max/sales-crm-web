@@ -100,7 +100,7 @@ export default async function ClientsPage({ searchParams }: PageProps) {
         ? [{
             assignedUserId: null,
             quotations: { none: { salesperson: { isActive: true } } },
-            telesales: { none: { userId: { not: null } } }
+            telesales: { none: { user: { isActive: true } } }
           }] 
         : handler 
           ? [{

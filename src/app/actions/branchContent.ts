@@ -146,7 +146,7 @@ async function getActiveHrEmployeesCached(): Promise<CachedHrEmployeesIndex> {
   const runLoad = async (): Promise<CachedHrEmployeesIndex> => {
     try {
       const rows = await teraDb.employees.findMany({
-        where: { is_active: true },
+        where: { is_active: true, resignation_date: null },
         select: {
           emp_id: true,
           name: true,
@@ -185,7 +185,7 @@ async function ensureBranchContentSchema() {
 
   const runInit = async () => {
     try {
-    await prisma.$executeRawUnsafe(`
+      await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS branch_contents (
         id TEXT PRIMARY KEY,
         content_no VARCHAR(50) UNIQUE NOT NULL,
@@ -232,7 +232,7 @@ async function ensureBranchContentSchema() {
       );
     `);
 
-    await prisma.$executeRawUnsafe(`
+      await prisma.$executeRawUnsafe(`
       CREATE INDEX IF NOT EXISTS idx_branch_contents_branch_id ON branch_contents(branch_id);
       CREATE INDEX IF NOT EXISTS idx_branch_contents_branch_name ON branch_contents(branch_name);
       CREATE INDEX IF NOT EXISTS idx_branch_contents_status ON branch_contents(status);
@@ -243,7 +243,7 @@ async function ensureBranchContentSchema() {
       CREATE INDEX IF NOT EXISTS idx_branch_contents_assignee ON branch_contents(assignee_id);
     `);
 
-    await prisma.$executeRawUnsafe(`
+      await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS branch_content_media (
         id TEXT PRIMARY KEY,
         content_id TEXT NOT NULL REFERENCES branch_contents(id) ON DELETE CASCADE,
@@ -262,7 +262,7 @@ async function ensureBranchContentSchema() {
       CREATE INDEX IF NOT EXISTS idx_branch_content_media_ver ON branch_content_media(version);
     `);
 
-    await prisma.$executeRawUnsafe(`
+      await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS branch_content_comments (
         id TEXT PRIMARY KEY,
         content_id TEXT NOT NULL REFERENCES branch_contents(id) ON DELETE CASCADE,
@@ -277,7 +277,7 @@ async function ensureBranchContentSchema() {
       CREATE INDEX IF NOT EXISTS idx_branch_content_comments_cid ON branch_content_comments(content_id);
     `);
 
-    await prisma.$executeRawUnsafe(`
+      await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS branch_content_logs (
         id TEXT PRIMARY KEY,
         content_id TEXT NOT NULL REFERENCES branch_contents(id) ON DELETE CASCADE,
@@ -294,7 +294,7 @@ async function ensureBranchContentSchema() {
       CREATE INDEX IF NOT EXISTS idx_branch_content_logs_cid ON branch_content_logs(content_id);
     `);
 
-    await prisma.$executeRawUnsafe(`
+      await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS branch_content_reviewer_permissions (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL UNIQUE REFERENCES "User"(id) ON DELETE CASCADE,
@@ -312,7 +312,7 @@ async function ensureBranchContentSchema() {
         ON branch_content_reviewer_permissions(is_active);
     `);
 
-    await prisma.$executeRawUnsafe(`
+      await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS branch_content_comment_attachments (
         id TEXT PRIMARY KEY,
         comment_id TEXT NOT NULL REFERENCES branch_content_comments(id) ON DELETE CASCADE,
@@ -335,7 +335,7 @@ async function ensureBranchContentSchema() {
         ON branch_content_comment_attachments(content_id);
     `);
 
-    await prisma.$executeRawUnsafe(`
+      await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS user_branch_access (
         id TEXT PRIMARY KEY,
         emp_id TEXT NOT NULL,
@@ -357,8 +357,8 @@ async function ensureBranchContentSchema() {
         ON user_branch_access (emp_id);
     `);
 
-    // Ensure TG69029 (primary: ROI01) also has active secondary branch access to SRN01 (สุรินทร์)
-    await prisma.$executeRawUnsafe(`
+      // Ensure TG69029 (primary: ROI01) also has active secondary branch access to SRN01 (สุรินทร์)
+      await prisma.$executeRawUnsafe(`
       INSERT INTO user_branch_access (
         id, emp_id, branch_id, scope, can_create, can_submit, can_branch_approve, can_view_dashboard, is_active, note
       ) VALUES (
@@ -376,32 +376,32 @@ async function ensureBranchContentSchema() {
       ON CONFLICT (emp_id, branch_id, scope) DO NOTHING;
     `);
 
-    // Ensure the 11 branches exist in branches Master Data table
-    const existingBranches = await prisma.branches.findMany({
-      select: { id: true, name: true },
-    });
+      // Ensure the 11 branches exist in branches Master Data table
+      const existingBranches = await prisma.branches.findMany({
+        select: { id: true, name: true },
+      });
 
-    for (const reqBranch of REQUIRED_11_BRANCHES) {
-      const exists = existingBranches.some(
-        b =>
-          b.id.toUpperCase() === reqBranch.id.toUpperCase() ||
-          b.name.includes(reqBranch.name) ||
-          matchBranch(b.name, reqBranch.name)
-      );
-      if (!exists) {
-        await prisma.branches
-          .create({
-            data: {
-              id: reqBranch.id,
-              name: reqBranch.name,
-              center_lat: reqBranch.lat,
-              center_lon: reqBranch.lon,
-              radius_m: 200,
-            },
-          })
-          .catch(() => {});
+      for (const reqBranch of REQUIRED_11_BRANCHES) {
+        const exists = existingBranches.some(
+          b =>
+            b.id.toUpperCase() === reqBranch.id.toUpperCase() ||
+            b.name.includes(reqBranch.name) ||
+            matchBranch(b.name, reqBranch.name)
+        );
+        if (!exists) {
+          await prisma.branches
+            .create({
+              data: {
+                id: reqBranch.id,
+                name: reqBranch.name,
+                center_lat: reqBranch.lat,
+                center_lon: reqBranch.lon,
+                radius_m: 200,
+              },
+            })
+            .catch(() => { });
+        }
       }
-    }
 
       globalForBranchContentSchema.__branchContentSchemaReady = true;
     } catch (err) {
@@ -552,10 +552,10 @@ export async function resolveUserBranchPermissions(): Promise<{
   const canComment = mktManager
     ? true
     : readOnlyExec
-    ? false
-    : isMarketingTeam && !isMarketingManager(role)
-    ? Boolean(activeAssigned?.canReviewComment)
-    : true;
+      ? false
+      : isMarketingTeam && !isMarketingManager(role)
+        ? Boolean(activeAssigned?.canReviewComment)
+        : true;
   const branchMgr = isSupervisorOrManager(role) && !isMarketingTeam && !readOnlyExec;
 
   const findMatchingBranch = (candidate?: string | null): BranchMasterItem | undefined => {
@@ -636,6 +636,7 @@ export async function resolveUserBranchPermissions(): Promise<{
                 { secondary_supervisor_id: effectiveEmpId },
               ],
               is_active: true,
+              resignation_date: null,
             },
             select: {
               emp_id: true,
@@ -1161,15 +1162,15 @@ export async function getBranchContentBoardData() {
     const branchWhereClause =
       !permissions.canViewAllBranches && permissions.allowedBranchIds.length > 0
         ? {
-            OR: [
-              { createdById: user.id },
-              { assigneeId: user.id },
-              { branchId: { in: permissions.allowedBranchIds } },
-              ...permissions.allowedBranches.map(b => ({
-                branchName: { contains: b.name },
-              })),
-            ],
-          }
+          OR: [
+            { createdById: user.id },
+            { assigneeId: user.id },
+            { branchId: { in: permissions.allowedBranchIds } },
+            ...permissions.allowedBranches.map(b => ({
+              branchName: { contains: b.name },
+            })),
+          ],
+        }
         : undefined;
 
     // Fetch branch contents, active CRM users, and cached HR employees in parallel
@@ -1222,12 +1223,12 @@ export async function getBranchContentBoardData() {
       const rawBranch = hrEmp?.branch_id || u.employeeSale?.branch || null;
       const matchedB = rawBranch
         ? branches.find(
-            b =>
-              matchBranch(b.id, rawBranch) ||
-              matchBranch(b.name, rawBranch) ||
-              b.name.includes(rawBranch) ||
-              rawBranch.includes(b.name)
-          )
+          b =>
+            matchBranch(b.id, rawBranch) ||
+            matchBranch(b.name, rawBranch) ||
+            b.name.includes(rawBranch) ||
+            rawBranch.includes(b.name)
+        )
         : undefined;
 
       const nickname = hrEmp?.nickname?.trim() || u.employeeSale?.nickname?.trim() || null;
@@ -1272,8 +1273,8 @@ export async function getBranchContentBoardData() {
     const visibleBranches = permissions.canViewAllBranches
       ? branches
       : permissions.allowedBranches.length > 0
-      ? permissions.allowedBranches
-      : branches.filter(b => hasAllowedBranchAccess(permissions, b.id, b.name));
+        ? permissions.allowedBranches
+        : branches.filter(b => hasAllowedBranchAccess(permissions, b.id, b.name));
 
     const kpi = computeBranchContentKPI(serialized, visibleBranches);
 
@@ -1283,19 +1284,19 @@ export async function getBranchContentBoardData() {
 
     const assignedReviewers: AssignedMarketingReviewerSummary[] = permissions.canViewAllBranches
       ? usersWithBranch
-          .filter(u => u.branchContentReviewerPerm?.isActive)
-          .map(u => {
-            const p = u.branchContentReviewerPerm!;
-            return {
-              userId: u.id,
-              employeeId: u.employeeId,
-              fullName: u.fullName,
-              role: u.role,
-              canReviewComment: p.canReviewComment,
-              canRequestRevision: p.canRequestRevision,
-              canApprove: p.canApprove,
-            };
-          })
+        .filter(u => u.branchContentReviewerPerm?.isActive)
+        .map(u => {
+          const p = u.branchContentReviewerPerm!;
+          return {
+            userId: u.id,
+            employeeId: u.employeeId,
+            fullName: u.fullName,
+            role: u.role,
+            canReviewComment: p.canReviewComment,
+            canRequestRevision: p.canRequestRevision,
+            canApprove: p.canApprove,
+          };
+        })
       : [];
 
     return {
@@ -1440,18 +1441,18 @@ export async function createBranchContent(input: {
         media:
           input.mediaFiles && input.mediaFiles.length > 0
             ? {
-                create: input.mediaFiles.map(m => ({
-                  version: 1,
-                  fileType: m.fileType,
-                  fileName: m.fileName,
-                  fileUrl: m.fileUrl,
-                  thumbnailUrl: m.thumbnailUrl || null,
-                  fileSize: m.fileSize || 0,
-                  mimeType: m.mimeType || null,
-                  uploadedById: user.id,
-                  uploadedByName: permissions.userName,
-                })),
-              }
+              create: input.mediaFiles.map(m => ({
+                version: 1,
+                fileType: m.fileType,
+                fileName: m.fileName,
+                fileUrl: m.fileUrl,
+                thumbnailUrl: m.thumbnailUrl || null,
+                fileSize: m.fileSize || 0,
+                mimeType: m.mimeType || null,
+                uploadedById: user.id,
+                uploadedByName: permissions.userName,
+              })),
+            }
             : undefined,
         logs: {
           create: {
@@ -1713,15 +1714,15 @@ export async function submitBranchContentForReview(contentId: string, submission
         submittedAt: new Date(),
         comments: submissionNote?.trim()
           ? {
-              create: {
-                userId: user.id,
-                userName: permissions.userName,
-                userRole: permissions.roleLabel,
-                version: nextVersion,
-                commentType: 'GENERAL',
-                message: `[ส่งให้ ผจก.สาขาตรวจ V${nextVersion}] ${submissionNote.trim()}`,
-              },
-            }
+            create: {
+              userId: user.id,
+              userName: permissions.userName,
+              userRole: permissions.roleLabel,
+              version: nextVersion,
+              commentType: 'GENERAL',
+              message: `[ส่งให้ ผจก.สาขาตรวจ V${nextVersion}] ${submissionNote.trim()}`,
+            },
+          }
           : undefined,
         logs: {
           create: {
@@ -1910,9 +1911,8 @@ export async function branchReviewContent(
     const nextSubStatus = isRevise ? null : 'WAITING_MARKETING_REVIEWER';
     const commentMessage = isRevise
       ? `[ผจก.สาขา ส่งกลับแก้ไข] ${feedback?.trim()}`
-      : `[ผจก.สาขา ส่งต่อการตลาด] ${
-          feedback?.trim() || 'ตรวจสอบเนื้อหาภายในสาขาเรียบร้อยแล้ว ไม่มีแก้ไขเพิ่มเติม ส่งต่อให้ทีมการตลาดตรวจสอบ'
-        }`;
+      : `[ผจก.สาขา ส่งต่อการตลาด] ${feedback?.trim() || 'ตรวจสอบเนื้อหาภายในสาขาเรียบร้อยแล้ว ไม่มีแก้ไขเพิ่มเติม ส่งต่อให้ทีมการตลาดตรวจสอบ'
+      }`;
 
     await prisma.$transaction(async tx => {
       await tx.branchContent.update({
@@ -1924,8 +1924,8 @@ export async function branchReviewContent(
           reviewFeedback: isRevise
             ? `[ผจก.สาขา ส่งแก้ไข] ${feedback?.trim()}`
             : feedback?.trim()
-            ? `[ผจก.สาขา ส่งต่อการตลาด] ${feedback.trim()}`
-            : existing.reviewFeedback,
+              ? `[ผจก.สาขา ส่งต่อการตลาด] ${feedback.trim()}`
+              : existing.reviewFeedback,
           logs: {
             create: {
               userId: user.id,
@@ -1937,9 +1937,8 @@ export async function branchReviewContent(
               version: existing.currentVersion,
               details: isRevise
                 ? `ผู้จัดการสาขาส่งกลับให้แก้ไข (รอบที่ ${existing.revisionCount + 1}): ${feedback?.trim()}`
-                : `ผู้จัดการสาขาตรวจผ่านแล้ว ส่งต่อการตลาดเพื่อตรวจสอบ${
-                    feedback?.trim() ? ` (${feedback.trim()})` : ''
-                  }`,
+                : `ผู้จัดการสาขาตรวจผ่านแล้ว ส่งต่อการตลาดเพื่อตรวจสอบ${feedback?.trim() ? ` (${feedback.trim()})` : ''
+                }`,
             },
           },
         },
@@ -2168,9 +2167,8 @@ export async function approveBranchContent(
               fromStatus: existing.status,
               toStatus: 'APPROVED',
               version: existing.currentVersion,
-              details: `อนุมัติคอนเทนต์อย่างเป็นทางการโดย ${permissions.userName} (V${existing.currentVersion})${
-                trimmedNote ? `: ${trimmedNote}` : ''
-              }`,
+              details: `อนุมัติคอนเทนต์อย่างเป็นทางการโดย ${permissions.userName} (V${existing.currentVersion})${trimmedNote ? `: ${trimmedNote}` : ''
+                }`,
             },
           },
         },
@@ -2424,9 +2422,8 @@ export async function revertBranchContentStage(contentId: string, reason?: strin
   }
 
   const trimmedReason = (reason || '').trim();
-  const detailText = `${plan.label} (ย้อนโดย ${permissions.userName})${
-    trimmedReason ? `: ${trimmedReason}` : ''
-  }`;
+  const detailText = `${plan.label} (ย้อนโดย ${permissions.userName})${trimmedReason ? `: ${trimmedReason}` : ''
+    }`;
 
   try {
     const updated = await prisma.branchContent.update({
@@ -2439,19 +2436,19 @@ export async function revertBranchContentStage(contentId: string, reason?: strin
           : existing.revisionCount,
         ...(plan.clearReview
           ? {
-              reviewerId: null,
-              reviewerName: null,
-              reviewedAt: null,
-              reviewFeedback: null,
-            }
+            reviewerId: null,
+            reviewerName: null,
+            reviewedAt: null,
+            reviewFeedback: null,
+          }
           : {}),
         ...(plan.clearApproval
           ? {
-              approvedById: null,
-              approvedByName: null,
-              approvedAt: null,
-              approvalNote: null,
-            }
+            approvedById: null,
+            approvedByName: null,
+            approvedAt: null,
+            approvalNote: null,
+          }
           : {}),
         comments: {
           create: {
@@ -2580,13 +2577,13 @@ async function countPendingBranchContentForUser(
   const branchScopeOr =
     permissions.allowedBranchIds?.length > 0
       ? [
-          { createdById: userId },
-          { assigneeId: userId },
-          { branchId: { in: permissions.allowedBranchIds } },
-          ...permissions.allowedBranches.map(b => ({
-            branchName: { contains: b.name },
-          })),
-        ]
+        { createdById: userId },
+        { assigneeId: userId },
+        { branchId: { in: permissions.allowedBranchIds } },
+        ...permissions.allowedBranches.map(b => ({
+          branchName: { contains: b.name },
+        })),
+      ]
       : undefined;
 
   const rawContents = await prisma.branchContent.findMany({

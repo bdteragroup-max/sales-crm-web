@@ -50,6 +50,7 @@ import {
 } from "../ServiceCallSignatureModal";
 import MobileSafeSelect from "@/app/components/MobileSafeSelect";
 import { canClaimServiceHandoverForQuotation } from "@/app/lib/serviceHandoverPermissions";
+import { useOnlineLookup } from "@/app/lib/onlinePresenceClient";
 
 interface UserOption {
   id: string;
@@ -140,6 +141,7 @@ export default function ServiceCallDetailClient({
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const { getStatusByUserId, getStatusByName } = useOnlineLookup();
 
   const initialFollowUp = initialData.followUpDate
     ? new Date(initialData.followUpDate).toISOString().split("T")[0]
@@ -1570,6 +1572,16 @@ export default function ServiceCallDetailClient({
                   {canReassign && users.length > 0 ? (
                     <MobileSafeSelect
                       value={formData.responsibleId}
+                      fallbackLabel={
+                        formData.responsibleId &&
+                        formData.responsibleId === initialData.responsibleId
+                          ? initialData.responsible?.fullName
+                            ? `${initialData.responsible.fullName} (พ้นสภาพ)`
+                            : initialData.responsibleName
+                              ? `${initialData.responsibleName} (พ้นสภาพ)`
+                              : undefined
+                          : undefined
+                      }
                       onChange={(val) =>
                         setFormData((prev) => ({ ...prev, responsibleId: val }))
                       }
@@ -1579,11 +1591,35 @@ export default function ServiceCallDetailClient({
                       placeholder="-- ยังไม่ระบุผู้รับผิดชอบ --"
                       options={[
                         { value: "", label: "-- ยังไม่ระบุผู้รับผิดชอบ --" },
-                        ...users.map((u) => ({
-                          value: u.id,
-                          label: u.fullName,
-                          subLabel: u.role,
-                        })),
+                        ...[...users]
+                          .sort((a, b) => {
+                            const sa = getStatusByUserId(a.id) || getStatusByName(a.fullName);
+                            const sb = getStatusByUserId(b.id) || getStatusByName(b.fullName);
+                            const ra = sa === "active" ? 0 : sa === "idle" ? 1 : 2;
+                            const rb = sb === "active" ? 0 : sb === "idle" ? 1 : 2;
+                            if (ra !== rb) return ra - rb;
+                            return (a.fullName || "").localeCompare(b.fullName || "", "th");
+                          })
+                          .map((u) => {
+                            const st = getStatusByUserId(u.id) || getStatusByName(u.fullName);
+                            return {
+                              value: u.id,
+                              label: u.fullName,
+                              subLabel: u.role,
+                              dotClass:
+                                st === "active"
+                                  ? "bg-emerald-500 animate-pulse"
+                                  : st === "idle"
+                                    ? "bg-amber-400"
+                                    : undefined,
+                              badge:
+                                st === "active"
+                                  ? "ออนไลน์"
+                                  : st === "idle"
+                                    ? "ค้างจอ"
+                                    : undefined,
+                            };
+                          }),
                       ]}
                     />
                   ) : (

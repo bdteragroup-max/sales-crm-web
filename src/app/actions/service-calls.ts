@@ -920,6 +920,7 @@ export async function importServiceCallsPreview(records: any[]) {
     throw new Error("Unauthorized");
 
   const users = await prisma.user.findMany({
+    where: { isActive: true },
     select: { id: true, fullName: true, role: true },
   });
 
@@ -1026,6 +1027,7 @@ export async function getServiceUsers() {
   const user = await getUser();
   if (!user) throw new Error("Unauthorized");
   const rawUsers = await prisma.user.findMany({
+    where: { isActive: true },
     select: {
       id: true,
       fullName: true,

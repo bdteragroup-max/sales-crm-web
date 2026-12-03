@@ -29,9 +29,9 @@ export default async function ExpensesPage() {
   
   let userWhereClause: any = { id: user.id };
 
+  const expenseUserIds = Array.from(new Set(initialExpenses.map((e: any) => e.salespersonId).filter(Boolean))) as string[];
+
   if (isSuperAdmin || isMarketingManager) {
-    // Collect any salesperson IDs present in initialExpenses to ensure inactive or cross-department users are resolved
-    const expenseUserIds = Array.from(new Set(initialExpenses.map((e: any) => e.salespersonId).filter(Boolean))) as string[];
     userWhereClause = {
       OR: [
         { isActive: true },
@@ -39,7 +39,7 @@ export default async function ExpensesPage() {
       ]
     };
   } else if (isManager && user.employeeId) {
-    let filterIds = [user.id];
+    let filterIds = [user.id, ...expenseUserIds];
     const subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId);
     
     if (subEmpIds.length > 0) {
@@ -47,18 +47,19 @@ export default async function ExpensesPage() {
         where: { employeeId: { in: subEmpIds }, isActive: true },
         select: { id: true }
       });
-      filterIds = [user.id, ...subUsers.map(u => u.id)];
+      filterIds = Array.from(new Set([...filterIds, ...subUsers.map(u => u.id)]));
     }
     userWhereClause = { id: { in: filterIds } };
   }
 
-  // Fetch sales reps for the manager dropdown and table name display
+  // Fetch sales reps for the manager dropdown (active only) and table name display (including historical expense owners)
   const salesRepsRaw = await prisma.user.findMany({
     where: userWhereClause,
     select: {
       id: true,
       fullName: true,
       role: true,
+      isActive: true,
       employeeSale: {
         select: {
           branch: true
@@ -72,6 +73,7 @@ export default async function ExpensesPage() {
     id: r.id,
     fullName: r.fullName,
     role: r.role,
+    isActive: r.isActive,
     hrBranch: r.employeeSale?.branch || 'Head Office'
   }));
 

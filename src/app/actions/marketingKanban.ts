@@ -61,12 +61,33 @@ export async function getMarketingBoardData(userId?: string) {
       });
     }
 
+    const referencedCardUserIds = new Set<string>();
+    for (const list of board?.lists || []) {
+      for (const card of list.cards || []) {
+        if ((card as any).assignedToId) referencedCardUserIds.add((card as any).assignedToId);
+        if ((card as any).salespersonId) referencedCardUserIds.add((card as any).salespersonId);
+        if (Array.isArray((card as any).engineeringReviewers)) {
+          for (const revId of (card as any).engineeringReviewers) {
+            if (revId) referencedCardUserIds.add(revId);
+          }
+        }
+      }
+    }
+
     const allUsers = await prisma.user.findMany({
-      where: { isActive: true },
+      where: {
+        OR: [
+          { isActive: true },
+          ...(referencedCardUserIds.size > 0
+            ? [{ id: { in: Array.from(referencedCardUserIds) } }]
+            : []),
+        ],
+      },
       select: {
         id: true,
         fullName: true,
         role: true,
+        isActive: true,
         employeeId: true,
         employeeSale: { select: { nickname: true } },
       },
@@ -108,15 +129,18 @@ export async function getMarketingBoardData(userId?: string) {
 
     const users = allUsers
       .filter((u) => {
+        if (referencedCardUserIds.has(u.id)) return true;
         const roleStr = (u.role || "").toUpperCase();
         return allowedRoles.some((r) => roleStr.includes(r));
       })
       .map((u) => {
         const nickname = nicknameMap.get(u.employeeId as string) || u.employeeSale?.nickname;
+        const baseName = nickname ? `${u.fullName} (${nickname})` : u.fullName;
         return {
           id: u.id,
-          fullName: nickname ? `${u.fullName} (${nickname})` : u.fullName,
+          fullName: u.isActive ? baseName : `${baseName} (พ้นสภาพ)`,
           role: u.role,
+          isActive: u.isActive,
         };
       });
 

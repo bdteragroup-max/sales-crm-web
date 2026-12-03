@@ -190,7 +190,7 @@ export async function updateJob(jobId: string, data: UpdateJobPayload): Promise<
     if (!existingProject) {
       try {
         const { createProject } = await import("@/app/actions/projects");
-        const manager = await prisma.user.findFirst({ where: { role: { contains: 'manager', mode: 'insensitive' } } });
+        const manager = await prisma.user.findFirst({ where: { isActive: true, role: { contains: 'manager', mode: 'insensitive' } } });
         await createProject({
           name: `Project: ${updated.customerName || updated.jobNumber}`,
           clientName: updated.customerName || undefined,
@@ -307,7 +307,7 @@ export async function createStandaloneJob(data: { customerName: string; item: st
   if (["งานโปรเจค", "งานติดตั้ง", "งานขาย + ติดตั้ง"].includes(data.jobType)) {
     try {
       const { createProject } = await import("@/app/actions/projects");
-      const manager = await prisma.user.findFirst({ where: { role: { contains: 'manager', mode: 'insensitive' } } });
+      const manager = await prisma.user.findFirst({ where: { isActive: true, role: { contains: 'manager', mode: 'insensitive' } } });
       await createProject({
         name: `Project: ${job.customerName || job.jobNumber}`,
         clientName: job.customerName || undefined,

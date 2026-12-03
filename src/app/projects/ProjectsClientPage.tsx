@@ -249,6 +249,15 @@ export default function ProjectsClientPage({
         if (new Date(p.endDate) >= today) return false;
       }
       if (selectedStatus === "no_job" && p.jobId) return false;
+      if (selectedStatus === "resigned_pm") {
+        if (
+          p.status === "Completed" ||
+          p.status === "Cancelled" ||
+          p.manager?.isActive !== false
+        ) {
+          return false;
+        }
+      }
 
       // Category
       if (selectedCategory !== "all" && p.projectCategory !== selectedCategory)
@@ -761,6 +770,25 @@ export default function ProjectsClientPage({
                 label: "ยังไม่เชื่อมโยง Job",
                 count: projects.filter((p) => !p.jobId).length,
               },
+              ...(isManager
+                ? (() => {
+                    const resignedCount = projects.filter(
+                      (p) =>
+                        p.status !== "Completed" &&
+                        p.status !== "Cancelled" &&
+                        p.manager?.isActive === false
+                    ).length;
+                    return resignedCount > 0
+                      ? [
+                          {
+                            id: "resigned_pm",
+                            label: "⚠️ PM พ้นสภาพ",
+                            count: resignedCount,
+                          },
+                        ]
+                      : [];
+                  })()
+                : []),
             ].map((tab) => {
               const isActive = selectedStatus === tab.id;
               return (

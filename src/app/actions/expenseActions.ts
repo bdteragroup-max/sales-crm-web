@@ -75,10 +75,11 @@ export async function createExpense(formData: FormData) {
           where: { id: selectedUserId },
           include: { employeeSale: true },
         });
-        if (targetUser) {
-          targetUserId = targetUser.id;
-          targetBranch = targetUser.employeeSale?.branch || targetBranch;
+        if (!targetUser || !targetUser.isActive) {
+          return { success: false, error: "ไม่สามารถสร้างรายการเบิกให้พนักงานที่พ้นสภาพแล้วได้" };
         }
+        targetUserId = targetUser.id;
+        targetBranch = targetUser.employeeSale?.branch || targetBranch;
       }
     }
 
@@ -155,10 +156,11 @@ export async function updateExpense(id: string, formData: FormData) {
           where: { id: selectedUserId },
           include: { employeeSale: true },
         });
-        if (targetUser) {
-          targetUserId = targetUser.id;
-          targetBranch = targetUser.employeeSale?.branch || targetBranch;
+        if (!targetUser || !targetUser.isActive) {
+          return { success: false, error: "ไม่สามารถสร้างรายการเบิกให้พนักงานที่พ้นสภาพแล้วได้" };
         }
+        targetUserId = targetUser.id;
+        targetBranch = targetUser.employeeSale?.branch || targetBranch;
       }
     }
 
@@ -202,11 +204,11 @@ export async function getExpenses() {
       // Super Admin, Head of Sales & Marketing, and Marketing Manager see all expenses
       whereClause = {};
     } else if (isManager && user.employeeId) {
-      const subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId);
+      const subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true });
 
       if (subEmpIds.length > 0) {
         const subUsers = await prisma.user.findMany({
-          where: { employeeId: { in: subEmpIds }, isActive: true },
+          where: { employeeId: { in: subEmpIds } },
           select: { id: true },
         });
         filterIds = [user.id, ...subUsers.map((u) => u.id)];

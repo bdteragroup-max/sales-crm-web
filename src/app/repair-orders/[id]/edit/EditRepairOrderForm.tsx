@@ -722,6 +722,12 @@ export default function EditRepairOrderForm({
                   className="w-full px-3.5 py-2.5 text-xs font-semibold bg-white border border-gray-200 rounded-xl text-gray-800 outline-none focus:border-[#ff2301] focus:ring-2 focus:ring-[#ff2301]/20 transition-all appearance-none cursor-pointer pr-8"
                 >
                   <option value="">- เลือกผู้รับซ่อม -</option>
+                  {formData.receiverName &&
+                    !users.some((u) => u.fullName === formData.receiverName) && (
+                      <option value={formData.receiverName}>
+                        {formData.receiverName} (พ้นสภาพ)
+                      </option>
+                    )}
                   {users.map((u) => (
                     <option key={u.id} value={u.fullName}>
                       {u.fullName}
@@ -745,6 +751,12 @@ export default function EditRepairOrderForm({
                   className="w-full px-3.5 py-2.5 text-xs font-semibold bg-white border border-gray-200 rounded-xl text-gray-800 outline-none focus:border-[#ff2301] focus:ring-2 focus:ring-[#ff2301]/20 transition-all appearance-none cursor-pointer pr-8"
                 >
                   <option value="">- ยังไม่มอบหมายช่าง -</option>
+                  {formData.technicianName &&
+                    !users.some((u) => u.fullName === formData.technicianName) && (
+                      <option value={formData.technicianName}>
+                        {formData.technicianName} (พ้นสภาพ)
+                      </option>
+                    )}
                   {serviceUsers.map((u) => (
                     <option key={u.id} value={u.fullName}>
                       {u.fullName}

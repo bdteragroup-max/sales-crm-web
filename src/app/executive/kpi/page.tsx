@@ -169,7 +169,7 @@ export default async function TeamKPIDashboard(props: { searchParams: Promise<{ 
   let hrEmployees: any[] = [];
   try {
     hrEmployees = await teraDb.employees.findMany({
-      where: { emp_id: { in: empIds } },
+      where: { emp_id: { in: empIds }, is_active: true, resignation_date: null },
       select: { emp_id: true, branch_id: true }
     });
   } catch (err) {

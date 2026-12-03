@@ -825,6 +825,12 @@ export default function MarketingRequestDetailClient({
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold bg-white focus:border-red-500 outline-none"
                 >
                   <option value="">-- ยังไม่มีผู้รับผิดชอบ --</option>
+                  {request.assignedTo &&
+                    !marketingUsers.some(u => u.id === request.assignedTo.id) && (
+                      <option value={request.assignedTo.id} disabled>
+                        {request.assignedTo.fullName} (พ้นสภาพ)
+                      </option>
+                    )}
                   {marketingUsers.map(u => (
                     <option key={u.id} value={u.id}>
                       {u.fullName} {u.employeeSale?.nickname ? `(${u.employeeSale.nickname})` : ''} - {u.role}

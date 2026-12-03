@@ -22,6 +22,7 @@ interface MobileSafeSelectProps {
   size?: "sm" | "md";
   placement?: "bottom" | "top";
   className?: string;
+  fallbackLabel?: string;
 }
 
 export default function MobileSafeSelect({
@@ -35,6 +36,7 @@ export default function MobileSafeSelect({
   size = "md",
   placement = "bottom",
   className = "",
+  fallbackLabel,
 }: MobileSafeSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -130,10 +132,10 @@ export default function MobileSafeSelect({
             </span>
           )}
           <span
-            className={`truncate ${selectedOption ? "text-gray-900" : "text-gray-400 font-normal"
+            className={`truncate ${selectedOption || (value && fallbackLabel) ? "text-gray-900" : "text-gray-400 font-normal"
               }`}
           >
-            {selectedOption ? selectedOption.label : placeholder}
+            {selectedOption ? selectedOption.label : value && fallbackLabel ? fallbackLabel : placeholder}
           </span>
         </span>
 

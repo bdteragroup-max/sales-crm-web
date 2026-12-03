@@ -76,6 +76,18 @@ export default function ScheduleClientPage({ currentUser, technicians, jobs, pro
   // For ListView, we show today's tasks
   const todayTasks = tasks.filter(t => new Date(t.scheduledDate).toDateString() === new Date().toDateString());
 
+  // Only active technicians can be assigned new tasks; inactive technicians only appear on CalendarView if they still have tasks in the viewed week
+  const activeTechnicians = technicians.filter((t: any) => t.isActive !== false);
+  const calendarTechnicians = technicians
+    .filter(
+      (t: any) =>
+        t.isActive !== false ||
+        tasks.some((task: any) => Array.isArray(task.technicianIds) && task.technicianIds.includes(t.id))
+    )
+    .map((t: any) =>
+      t.isActive === false ? { ...t, fullName: `${t.fullName} (พ้นสภาพ)` } : t
+    );
+
   return (
     <div className="space-y-6 pb-10">
       
@@ -149,7 +161,7 @@ export default function ScheduleClientPage({ currentUser, technicians, jobs, pro
           ) : (
             <CalendarView 
               tasks={tasks}
-              technicians={technicians}
+              technicians={calendarTechnicians}
               weekStart={weekStart}
               onPrevWeek={handlePrevWeek}
               onNextWeek={handleNextWeek}
@@ -163,7 +175,7 @@ export default function ScheduleClientPage({ currentUser, technicians, jobs, pro
         isOpen={isNewTaskModalOpen} 
         onClose={() => setIsNewTaskModalOpen(false)} 
         onSubmit={handleCreateTask}
-        technicians={technicians}
+        technicians={activeTechnicians}
         jobs={jobs}
         projects={projects}
         department={newTaskDepartment}

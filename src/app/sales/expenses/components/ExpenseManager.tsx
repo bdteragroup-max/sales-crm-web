@@ -348,14 +348,17 @@ export default function ExpenseManager({
   };
 
   const filteredPickerReps = useMemo(() => {
+    const selectable = salesReps.filter(
+      (r: any) => r.isActive !== false || r.id === formData.salespersonId
+    );
     const q = repPickerSearch.trim().toLowerCase();
-    if (!q) return salesReps;
-    return salesReps.filter(
+    if (!q) return selectable;
+    return selectable.filter(
       (r) =>
         r.fullName.toLowerCase().includes(q) ||
         (r.hrBranch || '').toLowerCase().includes(q)
     );
-  }, [salesReps, repPickerSearch]);
+  }, [salesReps, repPickerSearch, formData.salespersonId]);
 
   // Available months from expenses + current month
   const availableMonths = useMemo(() => {

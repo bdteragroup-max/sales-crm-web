@@ -58,7 +58,7 @@ async function getHrLookupCached() {
 
   try {
     const rows = await teraDb.employees.findMany({
-      where: { is_active: true },
+      where: { is_active: true, resignation_date: null },
       select: {
         emp_id: true,
         name: true,

@@ -383,6 +383,13 @@ export default function RepairOrdersClientPage({
         if (technicianFilter) {
           if (technicianFilter === "__unassigned__") {
             if (ro.technicianName && ro.technicianName.trim() !== "") return false;
+          } else if (technicianFilter === "__resigned__") {
+            const activeNames = new Set((serviceUsers || []).map((u: any) => u.fullName));
+            const techName = (ro.technicianName || "").trim();
+            const isFinished =
+              ["service_return", "awaiting_return", "closed", "accounting"].includes(currentStep) ||
+              Boolean(ro.sentDate);
+            if (!techName || activeNames.has(techName) || isFinished) return false;
           } else if (ro.technicianName !== technicianFilter) {
             return false;
           }
@@ -1124,6 +1131,23 @@ export default function RepairOrdersClientPage({
             >
               <option value="">ช่างซ่อมทั้งหมด</option>
               <option value="__unassigned__">ยังไม่ได้มอบหมายช่าง (Unassigned)</option>
+              {(() => {
+                const activeNames = new Set((serviceUsers || []).map((u: any) => u.fullName));
+                const resignedOpenCount = repairOrders.filter((ro: any) => {
+                  const techName = (ro.technicianName || "").trim();
+                  const step = ro.job?.currentStep || "service_receive";
+                  const done =
+                    ["service_return", "awaiting_return", "closed", "accounting"].includes(step) ||
+                    Boolean(ro.sentDate);
+                  return Boolean(techName) && !activeNames.has(techName) && !done;
+                }).length;
+                if (resignedOpenCount === 0) return null;
+                return (
+                  <option value="__resigned__">
+                    ⚠️ งานค้างช่างพ้นสภาพ ({resignedOpenCount})
+                  </option>
+                );
+              })()}
               {serviceUsers?.map((u: any) => (
                 <option key={u.id} value={u.fullName}>
                   {u.fullName}

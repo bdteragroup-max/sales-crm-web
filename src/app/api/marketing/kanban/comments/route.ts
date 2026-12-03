@@ -40,6 +40,7 @@ export async function POST(request: NextRequest) {
     // Parse mentions and create notifications
     try {
       const usersList = await prisma.user.findMany({
+        where: { isActive: true },
         select: { id: true, fullName: true, employeeId: true, employeeSale: { select: { nickname: true } } }
       });
 

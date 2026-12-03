@@ -22,18 +22,20 @@ export default function SearchableSelect({
   inputClassName = "",
   compact = false,
   emptyText = "ไม่พบรายชื่อที่ค้นหา",
+  fallbackLabel,
   onCreate,
   isCreating = false,
 }: {
   value: string
   onChange: (val: string) => void
-  options: { label: string; value: string; searchText?: string }[]
+  options: { label: string; value: string; searchText?: string; onlineStatus?: "active" | "idle" | null }[]
   placeholder: string
   disabled?: boolean
   className?: string
   inputClassName?: string
   compact?: boolean
   emptyText?: string
+  fallbackLabel?: string
   onCreate?: (val: string) => void
   isCreating?: boolean
 }) {
@@ -43,7 +45,7 @@ export default function SearchableSelect({
   const wrapperRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  const selectedLabel = options.find((o) => o.value === value)?.label || ""
+  const selectedLabel = options.find((o) => o.value === value)?.label || (value ? fallbackLabel || "" : "")
   const displayValue = isOpen ? query : selectedLabel
 
   const updateCoords = useCallback(() => {
@@ -172,7 +174,21 @@ export default function SearchableSelect({
                   setQuery("")
                 }}
               >
-                {opt.label}
+                <div className="flex items-center justify-between gap-2">
+                  <span>{opt.label}</span>
+                  {opt.onlineStatus === "active" && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      ออนไลน์
+                    </span>
+                  )}
+                  {opt.onlineStatus === "idle" && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                      ค้างจอ
+                    </span>
+                  )}
+                </div>
               </div>
             ))}
             {filteredOptions.length === 0 && !onCreate && (

@@ -6,6 +6,7 @@ import { getSalesEmployees } from '@/app/actions/user';
 import Card from '@/app/sales/components/Card';
 import InputField from '@/app/sales/components/InputField';
 import SelectField from '@/app/sales/components/SelectField';
+import { useOnlineLookup } from '@/app/lib/onlinePresenceClient';
 // Removed MapPin import since it's combined above
 
 interface NewTelesaleFormProps {
@@ -17,6 +18,7 @@ interface NewTelesaleFormProps {
 }
 
 export default function NewTelesaleForm({ userFullName, branch = 'สำนักงานใหญ่', initialData, onSuccess, onEditRecord }: NewTelesaleFormProps) {
+  const { getStatusByUserId, getStatusByName } = useOnlineLookup();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [message, setMessage] = useState('');
   const [formData, setFormData] = useState<any>({});
@@ -613,13 +615,40 @@ export default function NewTelesaleForm({ userFullName, branch = 'สำนั�
               <hr className="border-gray-100" />
               <SelectField name="customerType" label="ประเภทลูกค้า :" options={['USER', 'MAKER', 'TRADING', 'อื่นๆ']} value={formData.customerType} onChange={handleInputChange} />
               <SelectField name="customerStatus" label="สถานะลูกค้า :" options={['ลูกค้าใหม่', 'ลูกค้าเก่า', 'ลูกค้าเป้าหมาย']} value={formData.customerStatus} onChange={handleInputChange} />
-              <SelectField 
-                name="forwardTo" 
-                label="งานส่งต่อให้ :" 
-                options={employees.map(e => e.fullName)} 
-                value={formData.forwardTo} 
-                onChange={handleInputChange} 
-              />
+              {(() => {
+                const sortedEmps = [...employees].sort((a, b) => {
+                  const sa = getStatusByUserId(a.userId) || getStatusByName(a.fullName);
+                  const sb = getStatusByUserId(b.userId) || getStatusByName(b.fullName);
+                  const ra = sa === 'active' ? 0 : sa === 'idle' ? 1 : 2;
+                  const rb = sb === 'active' ? 0 : sb === 'idle' ? 1 : 2;
+                  if (ra !== rb) return ra - rb;
+                  return (a.fullName || '').localeCompare(b.fullName || '', 'th');
+                });
+                const activeNames = sortedEmps.map((e) => e.fullName);
+                const labels: Record<string, string> = {};
+                for (const e of sortedEmps) {
+                  const st = getStatusByUserId(e.userId) || getStatusByName(e.fullName);
+                  if (st === 'active') labels[e.fullName] = `🟢 ${e.fullName} (ออนไลน์)`;
+                  else if (st === 'idle') labels[e.fullName] = `🟡 ${e.fullName} (ค้างจอ)`;
+                }
+                const allOpts =
+                  initialData && formData.forwardTo && !activeNames.includes(formData.forwardTo)
+                    ? [formData.forwardTo, ...activeNames]
+                    : activeNames;
+                if (initialData && formData.forwardTo && !activeNames.includes(formData.forwardTo)) {
+                  labels[formData.forwardTo] = `${formData.forwardTo} (พ้นสภาพ)`;
+                }
+                return (
+                  <SelectField
+                    name="forwardTo"
+                    label="งานส่งต่อให้ :"
+                    options={allOpts}
+                    optionLabels={labels}
+                    value={formData.forwardTo}
+                    onChange={handleInputChange}
+                  />
+                );
+              })()}
             </div>
           </Card>
 

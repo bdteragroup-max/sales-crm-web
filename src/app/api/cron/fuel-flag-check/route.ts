@@ -41,7 +41,7 @@ export async function GET(req: Request) {
     const endOfDay = new Date(`${yStr}T23:59:59.999Z`);
 
     const employees = await prisma.employees.findMany({
-      where: { is_active: true },
+      where: { is_active: true, resignation_date: null },
       select: {
         emp_id: true,
         name: true,
@@ -166,7 +166,7 @@ export async function GET(req: Request) {
             // Notify Supervisor
             if (emp.supervisor_id) {
               const supervisorUser = await prisma.user.findFirst({
-                where: { employeeId: emp.supervisor_id }
+                where: { employeeId: emp.supervisor_id, isActive: true }
               });
 
               if (supervisorUser) {

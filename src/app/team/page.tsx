@@ -6,6 +6,7 @@ import { UserPlus, Mail, Phone, BadgeCheck, Building, Users, MapPin } from 'luci
 import Link from 'next/link';
 import { isSalesOrMarketingManager } from '@/app/lib/roleHelper';
 import { getRecursiveSubordinateEmployees } from '@/app/lib/subordinates';
+import { ensureHrResignedSynced } from '@/app/lib/activeEmployees';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,15 +26,19 @@ export default async function TeamPage() {
   // Fetch subordinates from TERA HR DB directly (supports multi-tier hierarchy)
   let subordinates: any[] = [];
   try {
+    const { inactiveEmpIds } = await ensureHrResignedSynced();
     if (isProjectAdmin) {
-      subordinates = await teraDb.employees.findMany({
-        where: { is_active: true },
+      const rawEmps = await teraDb.employees.findMany({
+        where: { is_active: true, resignation_date: null },
         include: {
           departments: true,
           job_positions: true,
         },
         orderBy: { name: 'asc' },
       });
+      subordinates = rawEmps.filter(
+        (e) => !inactiveEmpIds.has((e.emp_id || '').trim().toUpperCase())
+      );
     } else {
       subordinates = await getRecursiveSubordinateEmployees(user.employeeId);
     }

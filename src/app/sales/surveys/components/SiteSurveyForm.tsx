@@ -922,6 +922,16 @@ export default function SiteSurveyForm({
                       placeholder="-- เลือกเซลส์ --"
                       options={[
                         { value: '', label: '-- เลือกเซลส์ --' },
+                        ...(formData.salespersonId &&
+                        !salesReps.some((s) => s.id === formData.salespersonId) &&
+                        formData.salesperson?.fullName
+                          ? [
+                              {
+                                value: formData.salespersonId,
+                                label: `${formData.salesperson.fullName} (พ้นสภาพ)`,
+                              },
+                            ]
+                          : []),
                         ...salesReps.map((s) => ({
                           value: s.id,
                           label: s.fullName,

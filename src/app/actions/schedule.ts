@@ -32,10 +32,9 @@ export async function getStaffSchedules(preFetchedUser?: any) {
     if (isSuperAdmin) {
       whereClause = {};
     } else if (isMarketingMgr) {
-      // ผู้จัดการการตลาด: เห็นของเซลล์ทุกคนในบริษัท และของตนเอง
+      // ผู้จัดการการตลาด: เห็นตารางนัดของเซลล์ทุกคนในบริษัท (รวมรายการเดิม/งานค้างของพนักงานที่พ้นสภาพแล้ว) และของตนเอง
       const salesUsers = await prisma.user.findMany({
         where: {
-          isActive: true,
           OR: [
             { employeeSale: { isNot: null } },
             { role: { in: ['Sales Representative', 'Sales Manager', 'Business Development', 'BD Intern', 'ตัวแทนฝ่ายขาย', 'ผู้จัดการ', 'Marketing Manager', 'หัวหน้าฝ่ายขายและการตลาด'] } },
@@ -69,7 +68,7 @@ export async function getStaffSchedules(preFetchedUser?: any) {
       whereClause = { userId: { in: targetUserIds } };
     } else if (['ผู้จัดการ', 'manager', 'sales manager'].includes(roleLower) || roleLower.includes('manager')) {
       const subordinates = await teraDb.employees.findMany({
-        where: { supervisor_id: user.employeeId, is_active: true },
+        where: { supervisor_id: user.employeeId },
         select: { emp_id: true }
       });
       const subEmpIds = subordinates.map(s => s.emp_id);
@@ -77,7 +76,6 @@ export async function getStaffSchedules(preFetchedUser?: any) {
       const targetUsers = await prisma.user.findMany({
         where: {
           employeeId: { in: subEmpIds },
-          isActive: true
         },
         select: { id: true }
       });
@@ -168,7 +166,7 @@ export async function createSchedule(data: { userId: string, title: string, desc
         } else {
           // Fetch subordinates from TERA_db to verify
           const subordinates = await teraDb.employees.findMany({
-            where: { supervisor_id: user.employeeId, is_active: true },
+            where: { supervisor_id: user.employeeId, is_active: true, resignation_date: null },
             select: { emp_id: true }
           });
           const subEmpIds = subordinates.map(s => s.emp_id);
@@ -176,7 +174,8 @@ export async function createSchedule(data: { userId: string, title: string, desc
           const subordinate = await prisma.user.findFirst({
             where: {
               id: targetUserId,
-              employeeId: { in: subEmpIds }
+              employeeId: { in: subEmpIds },
+              isActive: true,
             }
           })
           if (!subordinate) {

@@ -26,6 +26,20 @@ export default async function EditLeadPage({ params }: { params: { id: string } 
     role: u.role || 'Sales'
   }))
 
+  if (lead.assignedToId && !salesReps.some(r => r.id === lead.assignedToId)) {
+    const existingAssignee = (lead as any).assignedTo || await prisma.user.findUnique({
+      where: { id: lead.assignedToId },
+      select: { id: true, fullName: true, role: true },
+    });
+    if (existingAssignee) {
+      salesReps.unshift({
+        id: existingAssignee.id,
+        fullName: `${existingAssignee.fullName} (พ้นสภาพ)`,
+        role: existingAssignee.role || 'Sales',
+      });
+    }
+  }
+
   const campaigns = await (prisma as any).adCampaign.findMany({
     where: { deletedAt: null },
     select: {

@@ -9,7 +9,17 @@ import bcrypt from 'bcryptjs'
 import prisma from '@/app/lib/db'
 import { teraDb } from '@/app/lib/teraDb'
 import { getUser } from '@/app/lib/dal'
-import { isReadOnlyExecutive, isTransportStaff, isLogisticsManager } from '@/app/lib/roleHelper'
+import { isReadOnlyExecutive, isTransportStaff, isSuperUser, isSalesOrMarketingManager } from '@/app/lib/roleHelper'
+
+function isDedicatedTransportRole(role: string | null | undefined): boolean {
+  if (!role) return false;
+  if (isSuperUser(role) || isSalesOrMarketingManager(role)) return false;
+  const r = role.toLowerCase();
+  if (['คลังสินค้า', 'จัดซื้อ', 'purchasing', 'purchase', 'procurement', 'warehouse', 'store', 'สโตร์'].some((k) => r.includes(k))) {
+    return false;
+  }
+  return isTransportStaff(role);
+}
 
 
 export async function login(state: FormState, formData: FormData) {
@@ -57,7 +67,7 @@ export async function login(state: FormState, formData: FormData) {
           await createSession(existingUser.id);
           if (isReadOnlyExecutive(existingUser.role)) {
             redirectPath = '/executive/kpi';
-          } else if (isTransportStaff(existingUser.role) || isLogisticsManager(existingUser.role)) {
+          } else if (isDedicatedTransportRole(existingUser.role)) {
             redirectPath = '/logistics';
           } else if (existingUser.role === 'อื่นๆ') {
             redirectPath = '/department';
@@ -78,8 +88,16 @@ export async function login(state: FormState, formData: FormData) {
       }
     } else {
       // Normal flow when HR DB is working and employee is found
-      if (!employee.is_active) {
-        console.log(`Failed login: emp_id '${employeeId}' is inactive in HR DB.`);
+      if (!employee.is_active || employee.resignation_date !== null) {
+        console.log(`Failed login: emp_id '${employeeId}' is inactive/resigned in HR DB.`);
+        await prisma.user.updateMany({
+          where: { employeeId },
+          data: { isActive: false },
+        }).catch(() => null);
+        await prisma.employees.updateMany({
+          where: { emp_id: employeeId },
+          data: { is_active: false },
+        }).catch(() => null);
         return { message: 'รหัสพนักงานไม่ถูกต้อง หรือบัญชีของท่านถูกระงับการใช้งาน' };
       }
 
@@ -138,7 +156,7 @@ export async function login(state: FormState, formData: FormData) {
       
       if (isReadOnlyExecutive(crmUser.role)) {
         redirectPath = '/executive/kpi';
-      } else if (isTransportStaff(crmUser.role) || isLogisticsManager(crmUser.role)) {
+      } else if (isDedicatedTransportRole(crmUser.role)) {
         redirectPath = '/logistics';
       } else if (isServiceRole) {
         redirectPath = '/service/estimations';

@@ -27,10 +27,11 @@ export async function createTask(data: {
   location?: string;
   isWarranty?: boolean;
 }) {
-  // Validate technicians have correct roles
+  // Validate technicians are active and have correct roles
   const technicians = await prisma.user.findMany({
     where: {
-      id: { in: data.technicianIds }
+      id: { in: data.technicianIds },
+      isActive: true,
     }
   });
 

@@ -5,6 +5,7 @@ export default function SelectField({
   name, 
   label, 
   options, 
+  optionLabels,
   value, 
   onChange, 
   vertical = true,
@@ -13,6 +14,7 @@ export default function SelectField({
   name: string; 
   label: string; 
   options: string[]; 
+  optionLabels?: Record<string, string>;
   value?: string; 
   onChange?: (e: React.ChangeEvent<HTMLSelectElement>) => void; 
   vertical?: boolean;
@@ -37,7 +39,7 @@ export default function SelectField({
           >
             <option value="">- เลือก -</option>
             {options.map((opt, i) => (
-              <option key={i} value={opt}>{opt}</option>
+              <option key={i} value={opt}>{optionLabels?.[opt] ?? opt}</option>
             ))}
           </select>
           <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
@@ -63,7 +65,7 @@ export default function SelectField({
         >
           <option value="">- เลือก -</option>
           {options.map((opt, i) => (
-            <option key={i} value={opt}>{opt}</option>
+            <option key={i} value={opt}>{optionLabels?.[opt] ?? opt}</option>
           ))}
         </select>
         <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">

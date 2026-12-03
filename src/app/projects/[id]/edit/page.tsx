@@ -48,10 +48,28 @@ export default async function EditProjectPage(props: { params?: Promise<any> | a
   // Serialize project to avoid Decimal issues
   const serializedProject = JSON.parse(JSON.stringify(project));
 
-  // Get all users for team assignment
+  // Include active users plus any currently-assigned users on this project so existing names stay visible
+  const existingProjectUserIds = Array.from(
+    new Set(
+      [
+        project.managerId,
+        ...project.members.map((m) => m.userId),
+        ...project.tasks.map((t) => t.assigneeId),
+      ].filter(Boolean) as string[]
+    )
+  );
+
   const users = await prisma.user.findMany({
-    where: { isActive: true },
-    select: { id: true, fullName: true, role: true }
+    where: {
+      OR: [
+        { isActive: true },
+        ...(existingProjectUserIds.length > 0
+          ? [{ id: { in: existingProjectUserIds } }]
+          : []),
+      ],
+    },
+    select: { id: true, fullName: true, role: true, isActive: true },
+    orderBy: { fullName: 'asc' },
   });
 
   // Get jobs that can be linked

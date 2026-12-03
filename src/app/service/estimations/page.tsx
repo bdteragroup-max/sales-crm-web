@@ -72,7 +72,7 @@ export default async function EstimationsPage() {
     if (employeeIds.length > 0) {
       try {
         const hrEmployees = await prisma.employees.findMany({
-          where: { emp_id: { in: employeeIds } },
+          where: { emp_id: { in: employeeIds }, is_active: true, resignation_date: null },
           select: { emp_id: true, nickname: true },
         });
         hrEmployees.forEach((e: any) => {

@@ -400,11 +400,11 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
     const users = await prisma.user.findMany({
       where: {
         OR: [
-          { role: { in: ['Business Development', 'BD Intern'] } },
+          { isActive: true, role: { in: ['Business Development', 'BD Intern'] } },
           { id: { in: ownerIds } }
         ]
       },
-      select: { id: true, fullName: true, role: true }
+      select: { id: true, fullName: true, role: true, isActive: true }
     });
 
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -539,7 +539,8 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
 
       return {
         userId: u.id,
-        fullName: u.fullName,
+        fullName: u.isActive ? u.fullName : `${u.fullName} (พ้นสภาพ)`,
+        _isActive: u.isActive,
         activeProjects,
         completedProjectsThisMonth,
         activeTasks: activeTasks + tasklessInProgress + tasklessPending,
@@ -554,6 +555,21 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
         blockedPercentage
       };
     }));
+
+    const filteredOverview = overview
+      .filter((row) => {
+        if (row._isActive) return true;
+        return (
+          row.activeProjects > 0 ||
+          row.activeTasks > 0 ||
+          row.ticketsActive > 0 ||
+          row.completedProjectsThisMonth > 0 ||
+          row.completedThisMonth > 0 ||
+          row.ticketsCompletedThisMonth > 0 ||
+          row.ticketsAssignedThisMonth > 0
+        );
+      })
+      .map(({ _isActive: _omit, ...rest }) => rest);
 
     // Team task status (include taskless projects)
     const teamTaskStatusRaw = await prisma.bDTask.groupBy({
@@ -662,7 +678,7 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
     return { 
       success: true, 
       data: { 
-        userStats: overview, 
+        userStats: filteredOverview, 
         teamTaskStatus, 
         ganttProjects, 
         projectProgress,
@@ -682,23 +698,52 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
 export async function getBDTeamMembers() {
   try {
     const bdProjectOwners = await prisma.bDProject.findMany({
-      where: { ownerId: { not: null } },
+      where: {
+        ownerId: { not: null },
+        status: { in: ['IN_PROGRESS', 'PENDING_REVIEW'] },
+      },
       select: { ownerId: true },
       distinct: ['ownerId']
     });
 
-    const ownerIds = bdProjectOwners.map(p => p.ownerId as string);
+    const openTicketAssignees = await prisma.supportTicket.findMany({
+      where: {
+        assigneeId: { not: null },
+        status: { not: 'RESOLVED' },
+      },
+      select: { assigneeId: true },
+      distinct: ['assigneeId'],
+    });
 
-    const members = await prisma.user.findMany({
+    const ownerIds = Array.from(
+      new Set([
+        ...bdProjectOwners.map(p => p.ownerId as string),
+        ...openTicketAssignees.map(t => t.assigneeId as string),
+      ])
+    );
+
+    const rawMembers = await prisma.user.findMany({
       where: {
         OR: [
-          { role: { in: ['Business Development', 'BD Intern', 'SUPER_ADMIN'] } },
-          { role: { contains: 'MGR' } },
+          {
+            isActive: true,
+            OR: [
+              { role: { in: ['Business Development', 'BD Intern', 'SUPER_ADMIN'] } },
+              { role: { contains: 'MGR' } },
+            ],
+          },
           { id: { in: ownerIds } }
         ]
       },
-      select: { id: true, fullName: true, role: true }
+      select: { id: true, fullName: true, role: true, isActive: true },
+      orderBy: { fullName: 'asc' },
     });
+
+    const members = rawMembers.map((m) => ({
+      id: m.id,
+      fullName: m.isActive ? m.fullName : `${m.fullName} (พ้นสภาพ - มีงานค้าง)`,
+      role: m.role,
+    }));
 
     return { success: true, data: members };
   } catch (error) {

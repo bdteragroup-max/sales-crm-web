@@ -98,18 +98,26 @@ export default async function PipelinePage({
       // Marketing Manager can see everything (like SUPER_ADMIN), and UI handles branch filtering
       whereClause = {};
     } else {
+      const allSubEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true });
+      const allTeamUsers = allSubEmpIds.length > 0
+        ? await prisma.user.findMany({
+            where: { employeeId: { in: allSubEmpIds } },
+            select: { id: true },
+          })
+        : [];
+      const allTeamIds = Array.from(new Set([...teamMembers.map(t => t.id), ...allTeamUsers.map(u => u.id), user.id]));
       const userBranch = user.employeeSale?.branch;
       if (userBranch) {
-        // strictly lock to their subordinates
+        // strictly lock to their subordinates (including remaining deals of resigned subordinates)
         whereClause = {
           OR: [
-            { salespersonId: { in: teamMembers.map(t => t.id) } },
+            { salespersonId: { in: allTeamIds } },
             {
               AND: [
                 { salespersonId: null },
                 {
                   OR: [
-                    { company: { assignedUserId: { in: teamMembers.map(t => t.id) } } }
+                    { company: { assignedUserId: { in: allTeamIds } } }
                   ]
                 }
               ]
@@ -117,7 +125,7 @@ export default async function PipelinePage({
           ]
         };
       } else {
-        whereClause = { OR: [{ salespersonId: { in: teamMembers.map(t => t.id) } }, { salespersonId: null }] };
+        whereClause = { OR: [{ salespersonId: { in: allTeamIds } }, { salespersonId: null }] };
       }
     }
   } else if (isSales && !isServiceManager) {
@@ -170,6 +178,7 @@ export default async function PipelinePage({
           id: true,
           fullName: true,
           role: true,
+          isActive: true,
           employeeSale: {
             select: { branch: true }
           }

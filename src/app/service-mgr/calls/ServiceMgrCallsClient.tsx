@@ -47,6 +47,7 @@ import {
   updateServiceCallLog,
   deleteServiceCallLog,
 } from "@/app/actions/service-calls";
+import { useOnlineLookup } from "@/app/lib/onlinePresenceClient";
 
 interface UserItem {
   id: string;
@@ -180,6 +181,7 @@ export default function ServiceMgrCallsClient({
   const [reassignSearch, setReassignSearch] = useState("");
   const [isReassigning, setIsReassigning] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
+  const { getStatusByUserId, getStatusByName } = useOnlineLookup();
 
   // Check if current user is Manager or Admin
   const isManagerOrAdmin = useMemo(() => {
@@ -369,6 +371,17 @@ export default function ServiceMgrCallsClient({
     return map;
   }, [logs]);
 
+  const activeUserIdSet = useMemo(() => new Set(users.map((u) => u.id)), [users]);
+  const resignedOpenCasesCount = useMemo(() => {
+    let count = 0;
+    for (const log of logs) {
+      if (!log.responsibleId || activeUserIdSet.has(log.responsibleId)) continue;
+      const meta = getCallStatusMeta(log.status);
+      if (meta.type !== "closed") count++;
+    }
+    return count;
+  }, [logs, activeUserIdSet]);
+
   // Derived KPI metrics
   const kpis = useMemo(() => {
     let unassigned = 0;
@@ -426,6 +439,10 @@ export default function ServiceMgrCallsClient({
         if (filterResponsible === "UNASSIGNED") {
           const isUnassigned = !log.responsibleId && !log.responsibleName;
           if (!isUnassigned) return false;
+        } else if (filterResponsible === "RESIGNED_OPEN") {
+          if (!log.responsibleId || activeUserIdSet.has(log.responsibleId)) return false;
+          const meta = getCallStatusMeta(log.status);
+          if (meta.type === "closed") return false;
         } else if (filterResponsible !== "ALL") {
           if (log.responsibleId !== filterResponsible) return false;
         }
@@ -865,6 +882,11 @@ export default function ServiceMgrCallsClient({
             >
               <option value="ALL">ช่างผู้รับผิดชอบ: ทั้งหมด</option>
               <option value="UNASSIGNED">เฉพาะเคสที่ยังไม่ระบุช่าง</option>
+              {resignedOpenCasesCount > 0 && (
+                <option value="RESIGNED_OPEN">
+                  ⚠️ เคสค้างพนักงานพ้นสภาพ ({resignedOpenCasesCount} เคส)
+                </option>
+              )}
               <optgroup label="รายชื่อช่าง/พนักงาน">
                 {users.map((u) => {
                   const counts = userCaseCounts[u.id];
@@ -878,6 +900,32 @@ export default function ServiceMgrCallsClient({
                   );
                 })}
               </optgroup>
+              {(() => {
+                const activeIdSet = new Set(users.map((u) => u.id));
+                const inactiveWithCasesMap = new Map<string, string>();
+                for (const l of logs) {
+                  if (l.responsibleId && !activeIdSet.has(l.responsibleId)) {
+                    const name = l.responsible?.fullName || l.responsibleName || "พนักงานเดิม";
+                    if (!inactiveWithCasesMap.has(l.responsibleId)) {
+                      inactiveWithCasesMap.set(l.responsibleId, name);
+                    }
+                  }
+                }
+                const entries = Array.from(inactiveWithCasesMap.entries());
+                if (entries.length === 0) return null;
+                return (
+                  <optgroup label="พ้นสภาพ (มีเคสรับผิดชอบเดิม)">
+                    {entries.map(([id, name]) => {
+                      const counts = userCaseCounts[id];
+                      return (
+                        <option key={id} value={id}>
+                          {name} (พ้นสภาพ){counts?.open ? ` [ค้าง ${counts.open} เคส]` : ""}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                );
+              })()}
             </select>
           </div>
 
@@ -1436,7 +1484,7 @@ export default function ServiceMgrCallsClient({
                 </p>
               </div>
 
-              {users
+              {[...users]
                 .filter((u) => {
                   if (!reassignSearch.trim()) return true;
                   const term = reassignSearch.toLowerCase();
@@ -1446,9 +1494,18 @@ export default function ServiceMgrCallsClient({
                     u.role.toLowerCase().includes(term)
                   );
                 })
+                .sort((a, b) => {
+                  const sa = getStatusByUserId(a.id) || getStatusByName(a.fullName);
+                  const sb = getStatusByUserId(b.id) || getStatusByName(b.fullName);
+                  const ra = sa === "active" ? 0 : sa === "idle" ? 1 : 2;
+                  const rb = sb === "active" ? 0 : sb === "idle" ? 1 : 2;
+                  if (ra !== rb) return ra - rb;
+                  return (a.fullName || "").localeCompare(b.fullName || "", "th");
+                })
                 .map((user) => {
                   const isCurrent = reassignModalLog.responsibleId === user.id;
                   const counts = userCaseCounts[user.id];
+                  const onlineSt = getStatusByUserId(user.id) || getStatusByName(user.fullName);
 
                   return (
                     <button
@@ -1463,14 +1520,25 @@ export default function ServiceMgrCallsClient({
                       }`}
                     >
                       <div className="flex items-center gap-3">
-                        <div
-                          className={`w-9 h-9 rounded-lg flex items-center justify-center text-xs font-black shrink-0 ${
-                            isCurrent
-                              ? "bg-[#ff2301] text-white"
-                              : "bg-gray-900 text-white"
-                          }`}
-                        >
-                          {user.fullName.slice(0, 1).toUpperCase()}
+                        <div className="relative shrink-0">
+                          <div
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center text-xs font-black ${
+                              isCurrent
+                                ? "bg-[#ff2301] text-white"
+                                : "bg-gray-900 text-white"
+                            }`}
+                          >
+                            {user.fullName.slice(0, 1).toUpperCase()}
+                          </div>
+                          {onlineSt && (
+                            <span
+                              className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${
+                                onlineSt === "active"
+                                  ? "bg-emerald-500"
+                                  : "bg-amber-400"
+                              }`}
+                            />
+                          )}
                         </div>
                         <div>
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -1480,6 +1548,17 @@ export default function ServiceMgrCallsClient({
                             {user.nickname && (
                               <span className="text-xs font-semibold text-gray-500">
                                 ({user.nickname})
+                              </span>
+                            )}
+                            {onlineSt === "active" && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                ออนไลน์
+                              </span>
+                            )}
+                            {onlineSt === "idle" && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                                ค้างจอ
                               </span>
                             )}
                           </div>

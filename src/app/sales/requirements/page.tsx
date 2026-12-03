@@ -18,43 +18,66 @@ export default async function CustomerRequirementPage() {
   let teamMembers: { id: string; fullName: string }[] = [];
   if (!isSuperAdmin) {
     if (isManager) {
-      const subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId);
+      const [subEmpIds, allSubEmpIds] = await Promise.all([
+        getRecursiveSubordinateEmpIds(user.employeeId),
+        getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true }),
+      ]);
 
-      teamMembers = await prisma.user.findMany({
-        where: isMarketingManager ? {
-          isActive: true,
-          NOT: {
+      const nonSalesExclusion = {
+        OR: [
+          { role: 'อื่นๆ' },
+          { role: { contains: 'accounting' } },
+          { role: { contains: 'บัญชี' } },
+          { role: { contains: 'purchasing' } },
+          { role: { contains: 'จัดซื้อ' } },
+          { role: { contains: 'warehouse' } },
+          { role: { contains: 'คลังสินค้า' } },
+          { role: { contains: 'service' } },
+          { role: { contains: 'บริการ' } }
+        ]
+      };
+
+      const [activeMembers, allTeamUsers] = await Promise.all([
+        prisma.user.findMany({
+          where: isMarketingManager ? {
+            isActive: true,
+            NOT: nonSalesExclusion
+          } : {
+            isActive: true,
             OR: [
-              { role: 'อื่นๆ' },
-              { role: { contains: 'accounting' } },
-              { role: { contains: 'บัญชี' } },
-              { role: { contains: 'purchasing' } },
-              { role: { contains: 'จัดซื้อ' } },
-              { role: { contains: 'warehouse' } },
-              { role: { contains: 'คลังสินค้า' } },
-              { role: { contains: 'service' } },
-              { role: { contains: 'บริการ' } }
+              { employeeId: { in: subEmpIds } },
+              { employeeSale: { teamLeader: user.fullName } },
+              { id: user.id }
             ]
-          }
-        } : {
-          OR: [
-            { employeeId: { in: subEmpIds } },
-            { employeeSale: { teamLeader: user.fullName } },
-            { id: user.id }
-          ]
-        },
-        select: { id: true, fullName: true },
-        orderBy: { fullName: 'asc' }
-      });
+          },
+          select: { id: true, fullName: true },
+          orderBy: { fullName: 'asc' }
+        }),
+        prisma.user.findMany({
+          where: isMarketingManager ? {
+            NOT: nonSalesExclusion
+          } : {
+            OR: [
+              { employeeId: { in: allSubEmpIds } },
+              { employeeSale: { teamLeader: user.fullName } },
+              { id: user.id }
+            ]
+          },
+          select: { id: true }
+        }),
+      ]);
+      teamMembers = activeMembers;
+      (teamMembers as any).__allTeamIds = Array.from(new Set([user.id, ...activeMembers.map(t => t.id), ...allTeamUsers.map(t => t.id)]));
     } else {
       teamMembers = [{ id: user.id, fullName: user.fullName }];
     }
   }
 
+  const allManagerTeamIds: string[] = (teamMembers as any).__allTeamIds || teamMembers.map(t => t.id);
   const whereClause = isSuperAdmin
     ? {}
     : isManager
-      ? { OR: [{ userId: { in: teamMembers.map(t => t.id) } }, { userId: null }] }
+      ? { OR: [{ userId: { in: allManagerTeamIds } }, { userId: null }] }
       : { OR: [{ userId: user.id }, { userId: null }] };
 
   // Fetch history for this user or team

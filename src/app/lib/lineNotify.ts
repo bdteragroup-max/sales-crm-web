@@ -26,22 +26,34 @@ export async function pushLineMessage(
   }
 }
 
-// Retrieve LINE User ID from TERA_db via emp_id
+// Retrieve LINE User ID from TERA_db via emp_id (active employees only)
 export async function getLineUserIdByEmpId(empId: string) {
-  const employee = await prisma.employees.findUnique({
-    where: { emp_id: empId },
-    select: { line_user_id: true },
-  });
-  return employee?.line_user_id;
+  const [employee, crmUser] = await Promise.all([
+    prisma.employees.findUnique({
+      where: { emp_id: empId },
+      select: { line_user_id: true, is_active: true, resignation_date: true },
+    }),
+    prisma.user.findUnique({
+      where: { employeeId: empId },
+      select: { isActive: true },
+    }),
+  ]);
+  if (!employee || employee.is_active === false || employee.resignation_date !== null) {
+    return null;
+  }
+  if (crmUser && crmUser.isActive === false) {
+    return null;
+  }
+  return employee.line_user_id;
 }
 
-// Retrieve LINE User ID from CRM User
+// Retrieve LINE User ID from CRM User (active users only)
 export async function getLineUserIdByCrmUserId(crmUserId: string) {
   const user = await prisma.user.findUnique({
     where: { id: crmUserId },
-    select: { employeeId: true },
+    select: { employeeId: true, isActive: true },
   });
-  if (!user?.employeeId) return null;
+  if (!user?.isActive || !user?.employeeId) return null;
   return getLineUserIdByEmpId(user.employeeId);
 }
 
@@ -49,6 +61,7 @@ export async function getLineUserIdByCrmUserId(crmUserId: string) {
 export async function getServiceManagerLineIds(): Promise<string[]> {
   const serviceManagers = await prisma.user.findMany({
     where: {
+      isActive: true,
       OR: [
         { role: { contains: "manager", mode: "insensitive" } },
         { role: { contains: "mgr", mode: "insensitive" } },

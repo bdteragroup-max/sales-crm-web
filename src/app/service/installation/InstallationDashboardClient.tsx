@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { updateInstallationOrder } from "@/app/actions/installationOrders";
 import SearchableSelect from "@/app/components/SearchableSelect";
+import { useOnlineLookup } from "@/app/lib/onlinePresenceClient";
 
 const STATUS_OPTIONS = [
   "เปิด Job - ยังไม่เริ่มติดตั้ง",
@@ -72,6 +73,7 @@ export default function InstallationDashboardClient({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { getStatusByUserId, getStatusByName } = useOnlineLookup();
 
   const [activeTab, setActiveTab] = useState(searchParams.get("tab") || "all");
   const [isUpdating, setIsUpdating] = useState<string | null>(null);
@@ -892,15 +894,30 @@ export default function InstallationDashboardClient({
                               {canEditInstallation() ? (
                                 <SearchableSelect
                                   value={order.technician || ""}
+                                  fallbackLabel={
+                                    order.technician
+                                      ? `${order.technician} (พ้นสภาพ)`
+                                      : undefined
+                                  }
                                   onChange={(val) =>
                                     handleTechnicianChange(order.id, val)
                                   }
                                   disabled={isUpdating === order.id || isMock}
                                   options={
-                                    users?.map((u) => ({
-                                      label: `${u.fullName}`,
-                                      value: u.fullName,
-                                    })) || []
+                                    [...(users || [])]
+                                      .sort((a, b) => {
+                                        const sa = getStatusByUserId(a.id) || getStatusByName(a.fullName);
+                                        const sb = getStatusByUserId(b.id) || getStatusByName(b.fullName);
+                                        const ra = sa === "active" ? 0 : sa === "idle" ? 1 : 2;
+                                        const rb = sb === "active" ? 0 : sb === "idle" ? 1 : 2;
+                                        if (ra !== rb) return ra - rb;
+                                        return (a.fullName || "").localeCompare(b.fullName || "", "th");
+                                      })
+                                      .map((u) => ({
+                                        label: `${u.fullName}`,
+                                        value: u.fullName,
+                                        onlineStatus: getStatusByUserId(u.id) || getStatusByName(u.fullName),
+                                      }))
                                   }
                                   placeholder="- เลือกช่างผู้รับผิดชอบ -"
                                   className="text-xs"

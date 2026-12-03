@@ -319,9 +319,25 @@ export default function WorkloadClientPage({ jobs: initialJobs, technicians, cur
         /* Kanban Board */
         <div className="flex-1 overflow-x-auto custom-scrollbar pb-2">
           <div className="h-full flex gap-4 min-w-max items-start">
-            {technicians.map((tech, i) => {
+            {(() => {
+              const activeTechIdSet = new Set(technicians.map((t) => t.id));
+              const inactiveHoldersMap = new Map<string, any>();
+              for (const job of filteredActiveJobs) {
+                if (job.technicianId && !activeTechIdSet.has(job.technicianId) && job.technician) {
+                  inactiveHoldersMap.set(job.technicianId, {
+                    id: job.technicianId,
+                    fullName: `${job.technician.fullName} (พ้นสภาพ)`,
+                    role: job.technician.role,
+                    _isInactive: true,
+                  });
+                }
+              }
+              const displayTechnicians = [...technicians, ...Array.from(inactiveHoldersMap.values())];
+              return displayTechnicians;
+            })().map((tech, i) => {
               const techJobs = getJobsForTechnician(tech.id)
-              const isDragOver = dragOverCol === tech.id
+              const isInactiveTech = Boolean((tech as any)._isInactive)
+              const isDragOver = !isInactiveTech && dragOverCol === tech.id
               const capacity = getCapacity(techJobs.length)
 
               const techInProgress = techJobs.filter(j => j.status === 'IN_PROGRESS').length
@@ -333,9 +349,16 @@ export default function WorkloadClientPage({ jobs: initialJobs, technicians, cur
                 <div
                   key={tech.id}
                   className={`w-[320px] flex flex-col bg-white rounded-2xl border transition-all duration-200 overflow-hidden ${isDragOver ? 'border-red-400 shadow-md scale-[1.01]' : 'border-gray-200 shadow-sm'}`}
-                  onDragOver={(e) => { e.preventDefault(); setDragOverCol(tech.id) }}
+                  onDragOver={(e) => {
+                    if (isInactiveTech) return;
+                    e.preventDefault();
+                    setDragOverCol(tech.id);
+                  }}
                   onDragLeave={() => setDragOverCol(null)}
-                  onDrop={(e) => handleDrop(e, tech.id)}
+                  onDrop={(e) => {
+                    if (isInactiveTech) return;
+                    handleDrop(e, tech.id);
+                  }}
                 >
                   {/* Column Header */}
                   <div className="p-4 border-b border-gray-100">
@@ -484,7 +507,11 @@ export default function WorkloadClientPage({ jobs: initialJobs, technicians, cur
                 const hours = getMockHours(job);
                 const issue = getMockIssue(job);
                 const dates = getMockDates(job);
-                const tech = technicians.find(t => t.id === job.technicianId);
+                const tech =
+                  technicians.find(t => t.id === job.technicianId) ||
+                  (job.technician
+                    ? { fullName: `${job.technician.fullName} (พ้นสภาพ)` }
+                    : null);
                 const techColor = ['bg-red-100 text-red-600', 'bg-orange-100 text-orange-600', 'bg-blue-100 text-blue-600', 'bg-purple-100 text-purple-600', 'bg-green-100 text-green-600'][(idx % 5) % 5];
                 const pColors: any = { P1: 'bg-red-50 text-red-600 border-red-100', P2: 'bg-yellow-50 text-yellow-600 border-yellow-100', P3: 'bg-blue-50 text-blue-600 border-blue-100' };
 

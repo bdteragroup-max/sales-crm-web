@@ -8,6 +8,7 @@ import {
   PhoneOff, PhoneMissed, Mail 
 } from "lucide-react";
 import { checkDuplicatePhoneNumber, saveTelesaleLog } from "@/app/actions/telesalesLog";
+import { useOnlineLookup } from "@/app/lib/onlinePresenceClient";
 
 interface TelesaleLogClientProps {
   contactId: string;
@@ -31,6 +32,7 @@ export default function TelesaleLogClient({
 }: TelesaleLogClientProps) {
   const router = useRouter();
   const { contact, history, latestQuotation, activeReps } = initialContext;
+  const { getStatusByUserId, getStatusByName } = useOnlineLookup();
 
   // Form State
   const [callStatus, setCallStatus] = useState<string>("รับสาย"); // Default is Answered
@@ -471,11 +473,25 @@ export default function TelesaleLogClient({
                       className="w-full bg-slate-50 text-xs font-bold text-slate-700 border border-slate-200 rounded-2xl py-2.5 px-4 focus:outline-none focus:border-slate-800 transition-colors"
                     >
                       <option value="">-- ไม่ส่งต่อ / เก็บไว้ดำเนินงานเอง --</option>
-                      {activeReps.map((rep) => (
-                        <option key={rep.id} value={rep.fullName}>
-                          {rep.fullName} ({rep.role})
-                        </option>
-                      ))}
+                      {[...activeReps]
+                        .sort((a, b) => {
+                          const sa = getStatusByUserId(a.id) || getStatusByName(a.fullName);
+                          const sb = getStatusByUserId(b.id) || getStatusByName(b.fullName);
+                          const ra = sa === "active" ? 0 : sa === "idle" ? 1 : 2;
+                          const rb = sb === "active" ? 0 : sb === "idle" ? 1 : 2;
+                          if (ra !== rb) return ra - rb;
+                          return (a.fullName || "").localeCompare(b.fullName || "", "th");
+                        })
+                        .map((rep) => {
+                          const st = getStatusByUserId(rep.id) || getStatusByName(rep.fullName);
+                          const prefix = st === "active" ? "🟢 " : st === "idle" ? "🟡 " : "";
+                          const suffix = st === "active" ? " • ออนไลน์" : st === "idle" ? " • ค้างจอ" : "";
+                          return (
+                            <option key={rep.id} value={rep.fullName}>
+                              {prefix}{rep.fullName} ({rep.role}){suffix}
+                            </option>
+                          );
+                        })}
                     </select>
                   </div>
                 </div>

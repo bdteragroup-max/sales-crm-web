@@ -61,10 +61,10 @@ export default async function DepartmentPage() {
   if (isSuperAdmin || isExecutive || isMarketingManager || (!isSales && !isSalesOrMarketingManager(user.role))) {
     whereClause = {};
   } else if (isManager) {
-    const subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId);
+    const subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true });
     
     const teamUsers = await prisma.user.findMany({
-      where: { employeeId: { in: subEmpIds }, isActive: true },
+      where: { employeeId: { in: subEmpIds } },
       select: {
         id: true,
         fullName: true,

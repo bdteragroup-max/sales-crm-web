@@ -46,6 +46,7 @@ export default async function SalesPage({ searchParams }: PageProps) {
   const isSuperAdmin = isSuperUser(user.role);
 
   let teamMembers: { id: string; fullName: string }[] = [];
+  let allVisibleTeamIds: string[] = [user.id];
   if (isSuperAdmin) {
     teamMembers = await prisma.user.findMany({
       where: { isActive: true },
@@ -53,44 +54,66 @@ export default async function SalesPage({ searchParams }: PageProps) {
       orderBy: { fullName: 'asc' }
     });
   } else if (isSalesManager) {
-    const subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId);
+    const [subEmpIds, allSubEmpIds] = await Promise.all([
+      getRecursiveSubordinateEmpIds(user.employeeId),
+      getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true }),
+    ]);
 
-    teamMembers = await prisma.user.findMany({
-      where: isMarketingManager ? {
-        isActive: true,
-        NOT: {
+    const nonSalesExclusion = {
+      OR: [
+        { role: 'อื่นๆ' },
+        { role: { contains: 'accounting' } },
+        { role: { contains: 'บัญชี' } },
+        { role: { contains: 'purchasing' } },
+        { role: { contains: 'จัดซื้อ' } },
+        { role: { contains: 'warehouse' } },
+        { role: { contains: 'คลังสินค้า' } },
+        { role: { contains: 'service' } },
+        { role: { contains: 'บริการ' } }
+      ]
+    };
+
+    const [activeTeam, allTeamForQuotes] = await Promise.all([
+      prisma.user.findMany({
+        where: isMarketingManager ? {
+          isActive: true,
+          NOT: nonSalesExclusion
+        } : {
+          isActive: true,
           OR: [
-            { role: 'อื่นๆ' },
-            { role: { contains: 'accounting' } },
-            { role: { contains: 'บัญชี' } },
-            { role: { contains: 'purchasing' } },
-            { role: { contains: 'จัดซื้อ' } },
-            { role: { contains: 'warehouse' } },
-            { role: { contains: 'คลังสินค้า' } },
-            { role: { contains: 'service' } },
-            { role: { contains: 'บริการ' } }
+            { employeeId: { in: subEmpIds } },
+            { employeeSale: { teamLeader: user.fullName } },
+            { id: user.id }
           ]
-        }
-      } : {
-        OR: [
-          { employeeId: { in: subEmpIds } },
-          { employeeSale: { teamLeader: user.fullName } },
-          { id: user.id }
-        ]
-      },
-      select: { id: true, fullName: true },
-      orderBy: { fullName: 'asc' }
-    });
+        },
+        select: { id: true, fullName: true },
+        orderBy: { fullName: 'asc' }
+      }),
+      prisma.user.findMany({
+        where: isMarketingManager ? {
+          NOT: nonSalesExclusion
+        } : {
+          OR: [
+            { employeeId: { in: allSubEmpIds } },
+            { employeeSale: { teamLeader: user.fullName } },
+            { id: user.id }
+          ]
+        },
+        select: { id: true }
+      }),
+    ]);
+    teamMembers = activeTeam;
+    allVisibleTeamIds = Array.from(new Set([user.id, ...activeTeam.map(t => t.id), ...allTeamForQuotes.map(t => t.id)]));
   } else {
     teamMembers = [{ id: user.id, fullName: user.fullName }];
   }
 
-  // Managers see their team's records + unassigned; Reps see their own + any unassigned; Non-sales see everything
+  // Managers see their team's records (including remaining work of resigned subordinates) + unassigned; Reps see their own + any unassigned
   let whereClause: any = {};
   if (isSuperAdmin) {
     whereClause = {};
   } else if (isSalesManager) {
-    whereClause = { OR: [{ salespersonId: { in: teamMembers.map(t => t.id) } }, { salespersonId: null }] };
+    whereClause = { OR: [{ salespersonId: { in: allVisibleTeamIds } }, { salespersonId: null }] };
   } else if (isSales && !isServiceManager) {
     whereClause = { OR: [{ salespersonId: user.id }, { salespersonId: null }] };
   }

@@ -327,6 +327,7 @@ async function notifyNewDocs(docs: NewDoc[]) {
   try {
     const users = await prisma.user.findMany({
       where: {
+        isActive: true,
         OR: [
           { role: { contains: 'จัดซื้อ', mode: 'insensitive' } },
           { role: { contains: 'procurement', mode: 'insensitive' } },

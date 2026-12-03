@@ -872,7 +872,7 @@ export default function ClientsClientPage({
                     )}
                     <span className="sm:hidden text-[11px] text-slate-600 font-medium flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded-full">
                       <Users size={11} className="text-red-500" />
-                      {company.assignedUser?.fullName || activeHandler?.fullName || 'ยังไม่มีผู้ดูแล'}
+                      {(company.assignedUser?.isActive ? company.assignedUser?.fullName : null) || activeHandler?.fullName || 'ยังไม่มีผู้ดูแล'}
                     </span>
                   </div>
                 </div>

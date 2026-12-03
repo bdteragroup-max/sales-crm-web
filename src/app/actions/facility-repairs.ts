@@ -32,6 +32,7 @@ export async function createFacilityRepairCore(data: {
   
   const techAdmins = await prisma.user.findMany({
     where: { 
+      isActive: true,
       OR: [
         { role: { contains: 'technician', mode: 'insensitive' } },
         { role: { contains: 'ช่าง' } },

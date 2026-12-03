@@ -833,7 +833,7 @@ export async function updateJob(
     if (!existingProject) {
       try {
         const { createProject } = await import("@/app/actions/projects");
-        const manager = await prisma.user.findFirst({ where: { role: { contains: 'manager', mode: 'insensitive' } } });
+        const manager = await prisma.user.findFirst({ where: { isActive: true, role: { contains: 'manager', mode: 'insensitive' } } });
         await createProject({
           name: `Project: ${job.customerName || job.jobNumber}`,
           clientName: job.customerName || undefined,
@@ -1077,7 +1077,7 @@ export async function confirmJobStep(payload: {
     if (!existingProject) {
       try {
         const { createProject } = await import("@/app/actions/projects");
-        const manager = await prisma.user.findFirst({ where: { role: { contains: 'manager', mode: 'insensitive' } } });
+        const manager = await prisma.user.findFirst({ where: { isActive: true, role: { contains: 'manager', mode: 'insensitive' } } });
         
         await createProject({
           name: `Project: ${job.customerName || job.jobNumber}`,
@@ -1125,11 +1125,11 @@ export async function confirmJobStep(payload: {
       const arrivedMsg = await customStockArrivedMessage(job);
       
       const storeEmployees = await prisma.employeeSale.findMany({
-        where: { department: { contains: 'Store', mode: 'insensitive' } },
+        where: { department: { contains: 'Store', mode: 'insensitive' }, user: { isActive: true } },
         select: { employeeId: true }
       });
       const storeUsers = await prisma.user.findMany({
-        where: { role: { contains: 'store', mode: 'insensitive' } },
+        where: { isActive: true, role: { contains: 'store', mode: 'insensitive' } },
         select: { employeeId: true }
       });
       
@@ -1288,13 +1288,13 @@ export async function notifyJobStepUpdate(jobId: string, stepKey: string, stepLa
 
     // Notify Purchasing Department
     const purchaseEmployees = await prisma.employeeSale.findMany({
-      where: { department: { contains: 'Purchase', mode: 'insensitive' } },
+      where: { department: { contains: 'Purchase', mode: 'insensitive' }, user: { isActive: true } },
       select: { employeeId: true }
     });
     
     // Or check users with role/department relating to Purchase
     const purchaseUsers = await prisma.user.findMany({
-      where: { role: { contains: 'purchase', mode: 'insensitive' } },
+      where: { isActive: true, role: { contains: 'purchase', mode: 'insensitive' } },
       select: { employeeId: true }
     });
 
@@ -1340,12 +1340,12 @@ export async function notifyJobStepUpdate(jobId: string, stepKey: string, stepLa
     if (salesLineId) await pushLineMessage(salesLineId, [accountingMsg]);
     if (supervisorLineId) await pushLineMessage(supervisorLineId, [accountingMsg]);
 
-    if (salespersonId) {
+    if (salespersonId && job.quotation?.salesperson?.isActive) {
       await sendPushToUser(salespersonId, pushPayload).catch(console.error);
     }
 
     const accountingEmployees = await prisma.employeeSale.findMany({
-      where: { department: { contains: 'Account', mode: 'insensitive' } },
+      where: { department: { contains: 'Account', mode: 'insensitive' }, user: { isActive: true } },
       select: { employeeId: true, userId: true }
     });
 

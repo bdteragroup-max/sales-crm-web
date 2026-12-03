@@ -187,7 +187,7 @@ async function getHrEmployeesCached() {
   }
   try {
     const rows = await teraDb.employees.findMany({
-      where: { is_active: true },
+      where: { is_active: true, resignation_date: null },
       select: {
         emp_id: true,
         name: true,
@@ -882,6 +882,26 @@ export async function getLogisticsWorkspaceData(): Promise<LogisticsWorkspaceDat
     });
   }
 
+  // Exclude resigned / inactive staff from being re-injected as custom crew options from historical trips
+  const [inactiveCrmUsers, resignedHrRows] = await Promise.all([
+    prisma.user
+      .findMany({
+        where: { isActive: false },
+        select: { fullName: true },
+      })
+      .catch(() => []),
+    teraDb.employees
+      .findMany({
+        where: { OR: [{ is_active: false }, { resignation_date: { not: null } }] },
+        select: { name: true },
+      })
+      .catch(() => []),
+  ]);
+  const resignedCrewNames = [
+    ...inactiveCrmUsers.map((u) => u.fullName).filter(Boolean),
+    ...resignedHrRows.map((e) => e.name).filter(Boolean),
+  ];
+
   // Merge custom driver / helper names from historical trips so newly added people remain searchable
   const pushCustomCrewName = (rawEntry: string) => {
     const cleaned = (rawEntry || '').trim();
@@ -890,6 +910,9 @@ export async function getLogisticsWorkspaceData(): Promise<LogisticsWorkspaceDat
     const fullName = parenMatch ? parenMatch[1].trim() : cleaned;
     const nickname = parenMatch ? parenMatch[2].trim() : null;
     if (!fullName) return;
+    if (resignedCrewNames.some((rn) => isSamePersonName(rn, fullName))) {
+      return;
+    }
     if (
       crewMembers.some(
         (c) =>

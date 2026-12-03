@@ -900,11 +900,14 @@ export default function EditProjectClient({
                 className="w-full px-3.5 py-2.5 text-xs bg-gray-50/60 border border-gray-200 rounded-xl focus:ring-2 focus:ring-red-500/10 focus:border-red-500 outline-none text-gray-900 font-medium transition-all cursor-pointer"
               >
                 <option value="">-- เลือกผู้จัดการโครงการ --</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.fullName} ({u.role || "สมาชิก"})
-                  </option>
-                ))}
+                {users
+                  .filter((u: any) => u.isActive !== false || u.id === formData.managerId)
+                  .map((u: any) => (
+                    <option key={u.id} value={u.id}>
+                      {u.fullName}
+                      {u.isActive === false ? " (พ้นสภาพ)" : ""} ({u.role || "สมาชิก"})
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -1677,14 +1680,18 @@ export default function EditProjectClient({
                     >
                       <option value="">ไม่มี (None)</option>
                       {users
-                        .filter((u) =>
-                          [formData.managerId, ...engineers, ...admins].includes(
-                            u.id
-                          )
+                        .filter(
+                          (u: any) =>
+                            (u.isActive !== false &&
+                              [formData.managerId, ...engineers, ...admins].includes(
+                                u.id
+                              )) ||
+                            u.id === task.assigneeId
                         )
-                        .map((u) => (
+                        .map((u: any) => (
                           <option key={u.id} value={u.id}>
                             {u.fullName}
+                            {u.isActive === false ? " (พ้นสภาพ)" : ""}
                           </option>
                         ))}
                     </select>

@@ -46,7 +46,7 @@ export default async function MarketingLeadDetailPage({ params }: { params: Prom
     
     if (employeeIds.length > 0) {
       const hrEmployees = await teraDb.employees.findMany({
-        where: { emp_id: { in: employeeIds } },
+        where: { emp_id: { in: employeeIds }, is_active: true, resignation_date: null },
         select: { emp_id: true, nickname: true }
       })
       hrEmployeeMap = new Map(hrEmployees.map(e => [e.emp_id, e.nickname || '']))

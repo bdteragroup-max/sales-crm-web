@@ -1449,8 +1449,10 @@ export default function CardModal({ card, users, lists, currentUser, onClose, on
                       ไม่ได้มอบหมาย
                     </div>
                     {(() => {
-                      const filteredAssignees = users.filter(u =>
-                        u.fullName.toLowerCase().includes(assigneeSearch.toLowerCase())
+                      const filteredAssignees = users.filter(
+                        (u: any) =>
+                          u.isActive !== false &&
+                          u.fullName.toLowerCase().includes(assigneeSearch.toLowerCase())
                       );
 
                       return filteredAssignees.length > 0 ? (
@@ -1499,8 +1501,7 @@ export default function CardModal({ card, users, lists, currentUser, onClose, on
                   ) : (
                     <div className="w-full text-gray-700 truncate">
                       {(() => {
-                        const eligibleReviewers = users.filter(u => ['SERVICE', 'SERVICE_ENGINEER', 'SERVICE_MGR', 'บริการ', 'PROJECT', 'โปรเจค', 'โปรเจกต์'].some(r => (u.role || '').toUpperCase().includes(r)));
-                        const selectedReviewer = eligibleReviewers.find(u => u.id === engineeringReviewers[0]);
+                        const selectedReviewer = users.find(u => u.id === engineeringReviewers[0]);
                         return selectedReviewer
                           ? `${selectedReviewer.fullName} ${selectedReviewer.role ? `(${selectedReviewer.role})` : ''}`
                           : 'ไม่ได้มอบหมาย (คลิกเพื่อค้นหา)';
@@ -1535,7 +1536,11 @@ export default function CardModal({ card, users, lists, currentUser, onClose, on
                       ไม่ได้มอบหมาย
                     </div>
                     {(() => {
-                      const eligibleReviewers = users.filter(u => ['SERVICE', 'SERVICE_ENGINEER', 'SERVICE_MGR', 'บริการ', 'PROJECT', 'โปรเจค', 'โปรเจกต์'].some(r => (u.role || '').toUpperCase().includes(r)));
+                      const eligibleReviewers = users.filter(
+                        (u: any) =>
+                          u.isActive !== false &&
+                          ['SERVICE', 'SERVICE_ENGINEER', 'SERVICE_MGR', 'บริการ', 'PROJECT', 'โปรเจค', 'โปรเจกต์'].some(r => (u.role || '').toUpperCase().includes(r))
+                      );
                       const filteredReviewers = eligibleReviewers.filter(u =>
                         u.fullName.toLowerCase().includes(serviceReviewerSearch.toLowerCase())
                       );
@@ -1586,8 +1591,7 @@ export default function CardModal({ card, users, lists, currentUser, onClose, on
                   ) : (
                     <div className="w-full text-gray-700 truncate">
                       {(() => {
-                        const eligibleSales = users.filter(u => ['SALES', 'SALE', 'เซลส์', 'ขาย'].some(r => (u.role || '').toUpperCase().includes(r)));
-                        const selectedSales = eligibleSales.find(u => u.id === salespersonId);
+                        const selectedSales = users.find(u => u.id === salespersonId);
                         return selectedSales
                           ? `${selectedSales.fullName} ${selectedSales.role ? `(${selectedSales.role})` : ''}`
                           : 'ไม่ได้มอบหมาย (คลิกเพื่อค้นหา)';
@@ -1622,7 +1626,11 @@ export default function CardModal({ card, users, lists, currentUser, onClose, on
                       ไม่ได้มอบหมาย
                     </div>
                     {(() => {
-                      const eligibleSales = users.filter(u => ['SALES', 'SALE', 'เซลส์', 'ขาย'].some(r => (u.role || '').toUpperCase().includes(r)));
+                      const eligibleSales = users.filter(
+                        (u: any) =>
+                          u.isActive !== false &&
+                          ['SALES', 'SALE', 'เซลส์', 'ขาย'].some(r => (u.role || '').toUpperCase().includes(r))
+                      );
                       const filteredSales = eligibleSales.filter(u =>
                         u.fullName.toLowerCase().includes(salespersonSearch.toLowerCase())
                       );

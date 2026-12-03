@@ -21,6 +21,8 @@ import {
 } from '@/app/lib/solarCleaningConfig';
 import CoinMiniWidget from './CoinMiniWidget';
 import NotificationBell from './NotificationBell'; // HMR flush
+import OnlineUsersWidget from './OnlineUsersWidget';
+import { teardownOnlinePresence } from '@/app/lib/onlinePresenceClient';
 
 const ENABLE_SIDEBAR_PREFETCH = process.env.NODE_ENV === 'production';
 const SIDEBAR_BADGE_CACHE_TTL_MS = 20_000;
@@ -1172,6 +1174,16 @@ function ResponsiveSidebar({
             onMouseLeave={hideTooltip}
           />
 
+          <OnlineUsersWidget
+            userId={userId}
+            userFullName={userFullName}
+            userRole={userRole}
+            isMobile={false}
+            isExpanded={isExpanded}
+            onMouseEnter={(e) => !isExpanded && showTooltip('ผู้ใช้งานออนไลน์', e)}
+            onMouseLeave={hideTooltip}
+          />
+
           {/* Quick Link to Jobs / Department */}
           {isExpanded ? (
             <Link
@@ -1282,7 +1294,13 @@ function ResponsiveSidebar({
                 </div>
               </Link>
 
-              <form action={logout} onSubmit={() => setIsLogoutLoading(true)}>
+              <form
+                action={logout}
+                onSubmit={() => {
+                  setIsLogoutLoading(true);
+                  teardownOnlinePresence();
+                }}
+              >
                 <button
                   type="submit"
                   title="ออกจากระบบ"
@@ -1317,7 +1335,14 @@ function ResponsiveSidebar({
                 )}
               </Link>
 
-              <form action={logout} onSubmit={() => setIsLogoutLoading(true)} className="w-full flex justify-center">
+              <form
+                action={logout}
+                onSubmit={() => {
+                  setIsLogoutLoading(true);
+                  teardownOnlinePresence();
+                }}
+                className="w-full flex justify-center"
+              >
                 <button
                   type="submit"
                   onMouseEnter={(e) => showTooltip('ออกจากระบบ', e)}
@@ -1533,6 +1558,13 @@ function ResponsiveSidebar({
             onClick={() => setIsMobileMenuOpen(false)}
           />
 
+          <OnlineUsersWidget
+            userId={userId}
+            userFullName={userFullName}
+            userRole={userRole}
+            isMobile={true}
+          />
+
 
 
           <Link
@@ -1589,7 +1621,14 @@ function ResponsiveSidebar({
           </Link>
 
           {/* Logout button */}
-          <form action={logout} onSubmit={() => setIsLogoutLoading(true)} className="w-full">
+          <form
+            action={logout}
+            onSubmit={() => {
+              setIsLogoutLoading(true);
+              teardownOnlinePresence();
+            }}
+            className="w-full"
+          >
             <button
               type="submit"
               className={`w-full h-12 rounded-xl flex items-center gap-3.5 px-4 text-gray-500 hover:${colors.text} ${colors.hoverBg} transition-all duration-200 font-sans font-semibold text-sm outline-none`}

@@ -8,6 +8,7 @@ export interface TeamMemberOption {
   fullName: string;
   role?: string;
   department?: string;
+  isActive?: boolean;
 }
 
 interface SearchableTeamSelectProps {
@@ -59,17 +60,23 @@ export default function SearchableTeamSelect({
     }
   }, [isOpen]);
 
+  // Only active users may be newly selected from the dropdown
+  const selectableUsers = useMemo(
+    () => users.filter((u) => u.isActive !== false),
+    [users]
+  );
+
   // Filter users based on search
   const filteredUsers = useMemo(() => {
-    if (!searchTerm.trim()) return users;
+    if (!searchTerm.trim()) return selectableUsers;
     const q = searchTerm.toLowerCase();
-    return users.filter(
+    return selectableUsers.filter(
       (u) =>
         u.fullName?.toLowerCase().includes(q) ||
         u.role?.toLowerCase().includes(q) ||
         u.department?.toLowerCase().includes(q)
     );
-  }, [users, searchTerm]);
+  }, [selectableUsers, searchTerm]);
 
   // Selected user objects
   const selectedUsers = useMemo(() => {
@@ -161,7 +168,10 @@ export default function SearchableTeamSelect({
                 <span className="w-4 h-4 rounded-full bg-white text-gray-700 text-[9px] font-bold flex items-center justify-center border border-gray-200 shrink-0">
                   {user.fullName?.charAt(0) || "?"}
                 </span>
-                <span className="truncate max-w-[140px]">{user.fullName}</span>
+                <span className="truncate max-w-[160px]">
+                  {user.fullName}
+                  {user.isActive === false ? " (พ้นสภาพ)" : ""}
+                </span>
                 {!disabled && (
                   <button
                     type="button"

@@ -52,7 +52,7 @@ export default async function JobsPage(props: { searchParams?: Promise<any> | an
           .catch(() => null)
       : Promise.resolve(null),
     isSalesManager && !isSuperAdmin && !isExecutive && !isMarketingManager
-      ? getRecursiveSubordinateEmpIds(user.employeeId)
+      ? getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true })
       : Promise.resolve<string[]>([]),
   ]);
   
@@ -69,7 +69,7 @@ export default async function JobsPage(props: { searchParams?: Promise<any> | an
     whereClause = {}; // Marketing Manager sees all jobs
   } else if (isSalesManager) {
     const teamUsers = await prisma.user.findMany({
-      where: { employeeId: { in: subEmpIds }, isActive: true },
+      where: { employeeId: { in: subEmpIds } },
       select: {
         id: true,
         fullName: true,

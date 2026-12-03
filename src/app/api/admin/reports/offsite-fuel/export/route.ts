@@ -63,20 +63,21 @@ export async function GET(request: Request) {
       });
     } else if (departmentId) {
       employees = await prisma.employees.findMany({
-        where: { department_id: parseInt(departmentId) },
+        where: { department_id: parseInt(departmentId), is_active: true, resignation_date: null },
         include: { branches: { select: { name: true, center_lat: true, center_lon: true } } }
       });
     } else if (managerExport || user.role === 'ผู้จัดการ' || user.role === 'manager') {
       const mgr = await prisma.employees.findUnique({ where: { emp_id: user.employeeId } });
       if (mgr) {
          employees = await prisma.employees.findMany({
-            where: { department_id: mgr.department_id },
+            where: { department_id: mgr.department_id, is_active: true, resignation_date: null },
             include: { branches: { select: { name: true, center_lat: true, center_lon: true } } }
          });
       }
     } else {
       // Admin exporting everything if neither provided (fallback)
       employees = await prisma.employees.findMany({
+        where: { is_active: true, resignation_date: null },
         include: { branches: { select: { name: true, center_lat: true, center_lon: true } } }
       });
     }

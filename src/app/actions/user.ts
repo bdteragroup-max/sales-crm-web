@@ -9,6 +9,7 @@ import { getUser } from '@/app/lib/dal'
 import { isSuperUser, isSalesOrMarketingManager } from '@/app/lib/roleHelper'
 import { logSuperAdminAction } from './audit'
 import { reclaimCoinsOnInactive } from '@/lib/coinReclaim'
+import { invalidateHrResignedSyncCache } from '@/app/lib/activeEmployees'
 
 export async function signup(state: FormState, formData: FormData) {
   const sessionUser = await getUser()
@@ -266,6 +267,7 @@ export async function deactivateUser(id: string) {
 
       await reclaimCoinsOnInactive(updatedUser.employeeId);
     }
+    invalidateHrResignedSyncCache();
 
     if (sessionUser && isSuperUser(sessionUser.role)) {
       await logSuperAdminAction(sessionUser.id, 'DEACTIVATE_USER', 'User', id, `Deactivated user ${updatedUser.fullName} and clawed back all tokens`)

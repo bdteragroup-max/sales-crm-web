@@ -379,6 +379,19 @@ export default function PipelineClientPage({
     return '';
   }
 
+  const activeTeamIdSet = new Set((teamMembers || []).map((m: any) => m.id))
+  const isResignedOwnerDeal = (q: any) => {
+    if (!q.salespersonId) return false
+    if (q.salesperson && q.salesperson.isActive === false) return true
+    return isManager && activeTeamIdSet.size > 0 && !activeTeamIdSet.has(q.salespersonId) && q.salesperson?.isActive === false
+  }
+
+  const resignedOpenDealsCount = quotations.filter((q) => {
+    const col = mapStatusToColumn(q.status)
+    if (col === 'เปิดบิลแล้ว' || col === 'ปฏิเสธ/ยกเลิก') return false
+    return Boolean(q.salesperson && q.salesperson.isActive === false)
+  }).length
+
   const filteredQuotations = quotations.filter(q => {
     const matchesSearch = !searchTerm ||
       q.company?.companyName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -386,7 +399,11 @@ export default function PipelineClientPage({
       q.requirementNumber?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       q.contact?.contactName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       q.subject?.toLowerCase().includes(searchTerm.toLowerCase())
-    const matchesSalesperson = !selectedSalespersonId || q.salespersonId === selectedSalespersonId
+    const matchesSalesperson = !selectedSalespersonId
+      ? true
+      : selectedSalespersonId === '__RESIGNED__'
+        ? Boolean(q.salesperson && q.salesperson.isActive === false) || isResignedOwnerDeal(q)
+        : q.salespersonId === selectedSalespersonId
     const matchesBranch = !selectedBranch || getQuotationBranch(q) === selectedBranch
     const isLost = q.status?.startsWith('ปฏิเสธ') || (q.status?.startsWith('ยกเลิก') && q.status !== 'ยกเลิก-Revise')
     const matchesLostStatus = showLostDeals ? true : !isLost
@@ -487,16 +504,50 @@ export default function PipelineClientPage({
 
           {/* Salesperson filter */}
           {isManager && (
-            <select
-              value={selectedSalespersonId}
-              onChange={(e) => setSelectedSalespersonId(e.target.value)}
-              className="text-xs font-bold border border-gray-200 rounded-xl px-3 py-2 bg-white text-gray-600 focus:outline-none focus:ring-2 focus:ring-brand-red/20 focus:border-brand-red transition-all"
-            >
-              <option value="">ทีมทั้งหมด</option>
-              {teamMembers.map((m: any) => (
-                <option key={m.id} value={m.id}>{m.fullName}{m.id === currentUserId ? ' (ฉัน)' : ''}</option>
-              ))}
-            </select>
+            <>
+              <select
+                value={selectedSalespersonId}
+                onChange={(e) => setSelectedSalespersonId(e.target.value)}
+                className="text-xs font-bold border border-gray-200 rounded-xl px-3 py-2 bg-white text-gray-600 focus:outline-none focus:ring-2 focus:ring-brand-red/20 focus:border-brand-red transition-all"
+              >
+                <option value="">ทีมทั้งหมด</option>
+                {resignedOpenDealsCount > 0 && (
+                  <option value="__RESIGNED__">
+                    ⚠️ งานค้างพนักงานพ้นสภาพ ({resignedOpenDealsCount})
+                  </option>
+                )}
+                {teamMembers.map((m: any) => (
+                  <option key={m.id} value={m.id}>{m.fullName}{m.id === currentUserId ? ' (ฉัน)' : ''}</option>
+                ))}
+              </select>
+
+              {resignedOpenDealsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedSalespersonId(
+                      selectedSalespersonId === '__RESIGNED__' ? '' : '__RESIGNED__'
+                    )
+                  }
+                  className={`flex items-center gap-1.5 px-3 py-2 border rounded-xl text-[11px] font-bold transition-all ${
+                    selectedSalespersonId === '__RESIGNED__'
+                      ? 'bg-amber-500 border-amber-500 text-white shadow-xs'
+                      : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                  }`}
+                >
+                  <span>งานค้างคนพ้นสภาพ</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                      selectedSalespersonId === '__RESIGNED__'
+                        ? 'bg-white/25 text-white'
+                        : 'bg-amber-200/80 text-amber-900'
+                    }`}
+                  >
+                    {resignedOpenDealsCount}
+                  </span>
+                </button>
+              )}
+            </>
           )}
 
           {/* Toggle lost */}

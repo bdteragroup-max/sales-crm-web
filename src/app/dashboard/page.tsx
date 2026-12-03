@@ -228,51 +228,72 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
   let salesReps: any[] = [];
   if (isManager || isSuper) {
     let subEmpIds: string[] = [];
+    let allSubEmpIds: string[] = [];
     if (!isSuper) {
-      subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId);
+      [subEmpIds, allSubEmpIds] = await Promise.all([
+        getRecursiveSubordinateEmpIds(user.employeeId),
+        getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true }),
+      ]);
     }
 
-    salesReps = await prisma.user.findMany({
-      select: {
-        id: true,
-        fullName: true,
-        role: true,
-        employeeId: true,
-        employeeSale: {
-          select: {
-            fullName: true,
-            branch: true,
-            position: true,
-            department: true
+    const nonSalesExclusion = {
+      OR: [
+        { role: 'อื่นๆ' },
+        { role: { contains: 'accounting' } },
+        { role: { contains: 'บัญชี' } },
+        { role: { contains: 'purchasing' } },
+        { role: { contains: 'จัดซื้อ' } },
+        { role: { contains: 'warehouse' } },
+        { role: { contains: 'คลังสินค้า' } },
+        { role: { contains: 'service' } },
+        { role: { contains: 'บริการ' } },
+        { role: { contains: 'project' } },
+        { role: { contains: 'โครงการ' } }]
+    };
+
+    const [activeSalesReps, allTeamUsersRaw] = await Promise.all([
+      prisma.user.findMany({
+        select: {
+          id: true,
+          fullName: true,
+          role: true,
+          employeeId: true,
+          employeeSale: {
+            select: {
+              fullName: true,
+              branch: true,
+              position: true,
+              department: true
+            }
           }
-        }
-      },
-      where: (isSuper || isMarketingManager || isMarketing) ? {
-        isActive: true,
-        NOT: {
+        },
+        where: (isSuper || isMarketingManager || isMarketing) ? {
+          isActive: true,
+          NOT: nonSalesExclusion
+        } : {
           OR: [
-            { role: 'อื่นๆ' },
-            { role: { contains: 'accounting' } },
-            { role: { contains: 'บัญชี' } },
-            { role: { contains: 'purchasing' } },
-            { role: { contains: 'จัดซื้อ' } },
-            { role: { contains: 'warehouse' } },
-            { role: { contains: 'คลังสินค้า' } },
-            { role: { contains: 'service' } },
-            { role: { contains: 'บริการ' } },
-            { role: { contains: 'project' } },
-            { role: { contains: 'โครงการ' } }]
-
+            { employeeId: { in: subEmpIds } },
+            { id: user.id }],
+          isActive: true
         }
-      } : {
-        OR: [
-          { employeeId: { in: subEmpIds } },
-          { id: user.id }],
-
-        isActive: true
-      }
-    });
+      }),
+      prisma.user.findMany({
+        select: { id: true, fullName: true },
+        where: (isSuper || isMarketingManager || isMarketing) ? {
+          NOT: nonSalesExclusion
+        } : {
+          OR: [
+            { employeeId: { in: allSubEmpIds } },
+            { id: user.id }]
+        }
+      }),
+    ]);
+    salesReps = activeSalesReps;
+    (salesReps as any).__allTeamUsers = allTeamUsersRaw;
   }
+
+  const allTeamUsersForLookup: { id: string; fullName: string }[] = (salesReps as any).__allTeamUsers || salesReps;
+  const allTeamNameMap = new Map<string, string>(allTeamUsersForLookup.map((u) => [u.id, u.fullName]));
 
   // Fetch branch, department, and job position info from the HR system's employees table once
   const empIds = salesReps.map((r: any) => r.employeeId).filter(Boolean);
@@ -280,7 +301,7 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
   if (empIds.length > 0) {
     try {
       hrEmployees = await teraDb.employees.findMany({
-        where: { emp_id: { in: empIds } },
+        where: { emp_id: { in: empIds }, is_active: true, resignation_date: null },
         select: {
           emp_id: true,
           branch_id: true,
@@ -303,8 +324,9 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
   });
 
   const subordinateIds = salesReps.map((r: { id: string; }) => r.id);
+  const allTeamIds = Array.from(new Set([...subordinateIds, ...allTeamUsersForLookup.map((u) => u.id)]));
   const filterIds = (isManager || isSuper) ?
-    salespersonIds.length > 0 ? salespersonIds : subordinateIds :
+    salespersonIds.length > 0 ? salespersonIds : allTeamIds :
     [user.id];
 
   // Centralized Probabilities Configuration for Pipeline Stages
@@ -459,7 +481,7 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
     }),
 
     // 9. Users count
-    isManager ? prisma.user.count({ where: { employeeSale: { teamLeader: user.fullName }, id: { not: user.id } } }) : Promise.resolve(1),
+    isManager ? prisma.user.count({ where: { isActive: true, employeeSale: { teamLeader: user.fullName }, id: { not: user.id } } }) : Promise.resolve(1),
 
     // 10. Monthly Targets (Fetch for entire year to calculate QTD/YTD targets)
     (prisma as any)['monthlyTarget'] ? (prisma as any)['monthlyTarget'].findMany({
@@ -907,7 +929,7 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
       lostReasonsByProduct[pType][reasonCategory] = (lostReasonsByProduct[pType][reasonCategory] || 0) + 1;
 
       // By Salesperson
-      const seller = salesReps.find((r) => r.id === q.salespersonId)?.fullName || user.fullName;
+      const seller = salesReps.find((r) => r.id === q.salespersonId)?.fullName || allTeamNameMap.get(q.salespersonId || '') || user.fullName;
       if (!lostReasonsBySalesperson[seller]) lostReasonsBySalesperson[seller] = {};
       lostReasonsBySalesperson[seller][reasonCategory] = (lostReasonsBySalesperson[seller][reasonCategory] || 0) + 1;
     }
@@ -1218,7 +1240,7 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
 
     const finalDaysStuck = isHardCapExceeded ? Math.max(daysStuck, daysSinceBidding) : daysStuck;
     const finalThreshold = isHardCapExceeded ? 30 : threshold;
-    const salespersonName = salesReps.find((r) => r.id === q.salespersonId)?.fullName || user.fullName;
+    const salespersonName = salesReps.find((r) => r.id === q.salespersonId)?.fullName || q.salesperson?.fullName || allTeamNameMap.get(q.salespersonId || '') || user.fullName;
 
     return {
       id: q.id,
@@ -1474,7 +1496,7 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
     return daysSinceLastPurchase > atRiskDays;
   }).map((c) => {
     const daysSinceLastPurchase = Math.round(getDiffDaysHelper(new Date(c.lastWinDate), now) || 0);
-    const ownerName = salesReps.find((r) => r.id === c.salespersonId)?.fullName || user.fullName;
+    const ownerName = salesReps.find((r) => r.id === c.salespersonId)?.fullName || allTeamNameMap.get(c.salespersonId || '') || user.fullName;
     return {
       companyName: c.companyName,
       province: c.province,

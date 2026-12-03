@@ -3,6 +3,7 @@ import { cookies } from 'next/headers'
 import { decrypt } from '@/app/lib/session'
 import { cache } from 'react'
 import prisma from '@/app/lib/db'
+import { ensureHrResignedSynced } from '@/app/lib/activeEmployees'
 import { SessionPayload } from '@/app/lib/definitions'
 import { redirect } from 'next/navigation'
 
@@ -32,6 +33,8 @@ export const verifySession = cache(async () => {
 export const getUser = cache(async () => {
   const session = await verifySession()
   if (!session.isAuth) return null
+
+  await ensureHrResignedSynced()
 
   let user = null;
   let hasDbError = false;

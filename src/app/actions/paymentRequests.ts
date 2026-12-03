@@ -1323,7 +1323,7 @@ async function resolveAssignedSupervisorInput(params: {
             try {
               const { teraDb } = await import('@/app/lib/teraDb');
               const activeEmps = await teraDb.employees.findMany({
-                where: { is_active: true },
+                where: { is_active: true, resignation_date: null },
                 select: { emp_id: true, name: true },
               });
               const matchedEmp = activeEmps.find(
@@ -1356,7 +1356,7 @@ async function resolveAssignedSupervisorInput(params: {
           } else {
             const { teraDb } = await import('@/app/lib/teraDb');
             const matchedEmp = await teraDb.employees.findFirst({
-              where: { emp_id: { equals: resolvedId, mode: 'insensitive' } },
+              where: { emp_id: { equals: resolvedId, mode: 'insensitive' }, is_active: true, resignation_date: null },
               select: { emp_id: true, name: true },
             });
             if (matchedEmp?.name) {
@@ -3052,6 +3052,7 @@ export async function getSupervisorOptions(): Promise<SupervisorOption[]> {
         },
       }),
       prisma.employeeSale.findMany({
+        where: { user: { isActive: true } },
         select: {
           userId: true,
           employeeId: true,
@@ -3066,7 +3067,7 @@ export async function getSupervisorOptions(): Promise<SupervisorOption[]> {
         try {
           const { teraDb } = await import('@/app/lib/teraDb');
           return await teraDb.employees.findMany({
-            where: { is_active: true },
+            where: { is_active: true, resignation_date: null },
             select: {
               emp_id: true,
               name: true,

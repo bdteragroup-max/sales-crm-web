@@ -83,8 +83,9 @@ export default async function ServiceInstallationPage() {
       new Date(a.installationDate || 0).getTime()
   );
 
-  // Fetch all users to populate the technician dropdown
+  // Fetch active users to populate the technician dropdown
   const users = await prisma.user.findMany({
+    where: { isActive: true },
     select: { id: true, fullName: true, role: true },
     orderBy: { fullName: "asc" },
   });

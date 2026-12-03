@@ -14,7 +14,8 @@ export default async function TechnicianSchedulePage() {
   }
 
   const users = await prisma.user.findMany({
-    select: { id: true, fullName: true, role: true }
+    select: { id: true, fullName: true, role: true, isActive: true },
+    orderBy: { fullName: 'asc' },
   });
 
   const jobs = await prisma.job.findMany({
