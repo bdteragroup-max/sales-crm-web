@@ -1,6 +1,10 @@
 import React from 'react';
 import prisma from '@/app/lib/db';
 import { teraDb } from '@/app/lib/teraDb';
+import {
+  ensureDefaultCompanyMonthlyTargets,
+  resolveCompanyMonthlyTargetFromRows,
+} from '@/app/lib/companyTargets';
 import KPIClientDashboard from './KPIClientDashboard';
 
 export const dynamic = 'force-dynamic';
@@ -407,18 +411,37 @@ export default async function TeamKPIDashboard(props: { searchParams: Promise<{ 
   // Sort by sales descending, then by win rate descending
   salesTeam.sort((a, b) => b.sales - a.sales || b.winRate - a.winRate);
 
-  // Target Sales: Sum of individual targets for the active sales team across targetMonths
-  let targetSales = salesTeam.reduce((sum, rep) => sum + (rep.target || 0), 0);
-  if (targetSales === 0) {
+  // Target Sales: Company-wide target defaults to 120M THB / month; branch filter uses branch rep sum
+  await ensureDefaultCompanyMonthlyTargets(year);
+  const repTargetSum = salesTeam.reduce((sum, rep) => sum + (rep.target || 0), 0);
+  let targetSales = repTargetSum;
+  if (branchFilter === 'ทีมทั้งหมด' && !companyFilter) {
     const teamTargets = await prisma.monthlyTarget.findMany({
       where: {
         year,
         month: { in: targetMonths },
-        userId: null
+        userId: null,
       },
-      select: { amount: true }
+      select: { month: true, year: true, amount: true, userId: true },
     });
-    targetSales = teamTargets.reduce((sum, t) => sum + (t.amount || 0), 0);
+    const companyPeriodTarget = targetMonths.reduce(
+      (sum, m) => sum + resolveCompanyMonthlyTargetFromRows(teamTargets, m, year),
+      0
+    );
+    targetSales = Math.max(companyPeriodTarget, repTargetSum);
+  } else if (targetSales === 0) {
+    const teamTargets = await prisma.monthlyTarget.findMany({
+      where: {
+        year,
+        month: { in: targetMonths },
+        userId: null,
+      },
+      select: { month: true, year: true, amount: true, userId: true },
+    });
+    targetSales = targetMonths.reduce(
+      (sum, m) => sum + resolveCompanyMonthlyTargetFromRows(teamTargets, m, year),
+      0
+    );
   }
 
   const wonCount = currentPeriodWon.length;

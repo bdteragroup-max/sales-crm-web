@@ -8,6 +8,7 @@ import { createProject, addProjectMember, createTask } from '@/app/actions/proje
 import SolarChecklist from '../components/SolarChecklist';
 import DynamicInstallmentsBuilder, { InstallmentItem, DepositConfig } from '../components/DynamicInstallmentsBuilder';
 import SearchableTeamSelect from '../components/SearchableTeamSelect';
+import SearchableManagerSelect from '../components/SearchableManagerSelect';
 import { parseDateInput } from '@/utils/thai-date';
 
 export default function NewProjectClient({ users, jobs, currentUserId, initialJobId, currentUserRole }: { users: any[], jobs: any[], currentUserId: string, initialJobId?: string, currentUserRole?: string }) {
@@ -445,10 +446,12 @@ export default function NewProjectClient({ users, jobs, currentUserId, initialJo
 
             <div className="space-y-1.5">
               <label className="text-sm font-bold text-gray-700">ผู้จัดการโครงการ (Project Manager)</label>
-              <select name="managerId" value={formData.managerId} onChange={handleInputChange} className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-brand-red/20 focus:border-brand-red outline-none">
-                <option value="">เลือกผู้จัดการ</option>
-                {users.map(u => <option key={u.id} value={u.id}>{u.fullName}</option>)}
-              </select>
+              <SearchableManagerSelect
+                value={formData.managerId}
+                onChange={(val) => setFormData((prev) => ({ ...prev, managerId: val }))}
+                users={users}
+                size="md"
+              />
             </div>
 
             <div className="space-y-1.5 lg:col-span-3">

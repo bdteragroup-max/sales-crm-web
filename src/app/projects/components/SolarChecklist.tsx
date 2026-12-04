@@ -217,23 +217,33 @@ export default function SolarChecklist<T extends SolarChecklistFormState = Solar
     sectionKey: ChecklistSectionKey,
     oddFullWidth = false
   ) => {
+    const isNineGrid = items.length === 9;
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-stretch">
+      <div
+        className={`grid grid-cols-1 md:grid-cols-2 ${
+          isNineGrid ? 'xl:grid-cols-3' : ''
+        } gap-3.5 items-stretch`}
+      >
         {items.map((item, idx) => {
           const checked = Boolean(formData[sectionKey]?.[item.key]);
           const itemImages: string[] = (formData.checklistImages?.[item.key] || []).filter(
             Boolean
           );
           const isLastOdd = oddFullWidth && items.length % 2 === 1 && idx === items.length - 1;
+          const spanClass = isLastOdd
+            ? isNineGrid
+              ? 'md:col-span-2 xl:col-span-1'
+              : 'md:col-span-2'
+            : '';
 
           return (
             <div
               key={item.key}
-              className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-all ${
+              className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-all h-full ${
                 checked
                   ? 'bg-emerald-50/35 border-emerald-200'
                   : 'bg-gray-50/60 border-gray-200'
-              } ${isLastOdd ? 'md:col-span-2' : ''}`}
+              } ${spanClass}`}
             >
               <div className="flex items-start justify-between gap-2">
                 <label className="flex items-start gap-2.5 cursor-pointer select-none flex-1">
@@ -467,7 +477,7 @@ export default function SolarChecklist<T extends SolarChecklistFormState = Solar
           </button>
         </div>
         <div className="p-4 sm:p-5">
-          {renderChecklistSection(POST_INSTALL_PHOTOS, 'photoChecklist', false)}
+          {renderChecklistSection(POST_INSTALL_PHOTOS, 'photoChecklist', true)}
         </div>
       </section>
 

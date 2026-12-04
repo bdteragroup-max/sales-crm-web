@@ -4,10 +4,15 @@ import { searchCompanies } from "@/app/actions/sales";
 import { extractCompanyCode } from "@/utils/company-utils";
 import { JOB_TYPES } from "@/constants/job-types";
 import { createClient } from "@/utils/supabase/client";
+import CustomerCreditBanner from "@/app/components/CustomerCreditBanner";
+import type { CreditEnforcementEvaluation } from "@/app/lib/creditEnforcement";
 import { FileText, AlertCircle, Sparkles, ClipboardCheck, Loader2, Calendar, CalendarDays, Trash2, Check } from "lucide-react";
 
-export function QuotationTransitionModal({ quotation, onConfirm, onCancel }: { quotation: any, onConfirm: (qt: string) => void, onCancel: () => void }) {
+export function QuotationTransitionModal({ quotation, onConfirm, onCancel }: { quotation: any, onConfirm: (qt: string, paymentMethod?: string) => void, onCancel: () => void }) {
   const [qtNumber, setQtNumber] = useState(quotation.quotationNumber || '')
+  const [cashOnly, setCashOnly] = useState(false)
+  const [creditEval, setCreditEval] = useState<CreditEnforcementEvaluation | null>(null)
+  const dealAmount = Number(quotation.actualClosingAmount) || Number(quotation.totalAmountBeforeVat) || 0
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
@@ -22,12 +27,38 @@ export function QuotationTransitionModal({ quotation, onConfirm, onCancel }: { q
           </button>
         </div>
         
-        <div className="p-6 space-y-4">
+        <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
           <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
             <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-1">บริษัทลูกค้า</p>
             <p className="text-sm font-black text-gray-800">{quotation.company?.companyName || 'ไม่ระบุชื่อบริษัท'}</p>
             {quotation.subject && <p className="text-xs text-gray-600 mt-1 flex items-center gap-1"><Sparkles size={12} className="text-amber-500"/> {quotation.subject}</p>}
           </div>
+
+          <CustomerCreditBanner
+            customerName={quotation.company?.companyName}
+            companyId={quotation.companyId}
+            taxId={quotation.company?.taxId}
+            stage="QUOTATION"
+            dealAmount={dealAmount}
+            paymentMethod={cashOnly ? 'เงินสด' : 'เครดิต'}
+            excludeQuotationId={quotation.id}
+            compact
+            onEvaluationChange={(ev) => setCreditEval(ev)}
+            onSwitchToCash={() => setCashOnly(true)}
+          />
+
+          {cashOnly && (
+            <div className="flex items-center justify-between bg-sky-50 border border-sky-200 rounded-xl px-3 py-2 text-xs">
+              <span className="font-bold text-sky-800">เสนอขายแบบชำระเงินสด (ไม่ใช้เครดิต)</span>
+              <button
+                type="button"
+                onClick={() => setCashOnly(false)}
+                className="text-sky-600 hover:text-sky-900 font-bold underline"
+              >
+                ยกเลิกเงินสด
+              </button>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-gray-700 uppercase tracking-widest mb-1.5">
@@ -52,8 +83,8 @@ export function QuotationTransitionModal({ quotation, onConfirm, onCancel }: { q
             ยกเลิก
           </button>
           <button
-            onClick={() => onConfirm(qtNumber)}
-            disabled={!qtNumber.trim()}
+            onClick={() => onConfirm(qtNumber, cashOnly ? 'เงินสด' : undefined)}
+            disabled={!qtNumber.trim() || Boolean(creditEval?.blocked)}
             className="px-4 py-2 text-xs font-black text-white bg-brand-red hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-all uppercase tracking-widest shadow-md shadow-red-500/20"
           >
             ยืนยันการย้าย
@@ -128,6 +159,7 @@ export function POTransitionModal({ quotation, isClosedStatus = false, onConfirm
   const [selectedCompanyId, setSelectedCompanyId] = useState(quotation.companyId || null)
   const [companyResults, setCompanyResults] = useState<any[]>([])
   const [showCompanyDropdown, setShowCompanyDropdown] = useState(false)
+  const [poCreditEval, setPoCreditEval] = useState<CreditEnforcementEvaluation | null>(null)
 
   useEffect(() => {
     const timer = setTimeout(async () => {
@@ -373,6 +405,19 @@ export function POTransitionModal({ quotation, isClosedStatus = false, onConfirm
               </div>
             )}
           </div>
+
+          <CustomerCreditBanner
+            customerName={companySearchTerm || quotation.company?.companyName}
+            companyId={selectedCompanyId}
+            taxId={quotation.company?.taxId}
+            stage="JOB_OPEN"
+            dealAmount={totalAmount}
+            paymentMethod={paymentMethod}
+            excludeQuotationId={quotation.id}
+            compact
+            onEvaluationChange={(ev) => setPoCreditEval(ev)}
+            onSwitchToCash={() => setPaymentMethod('เงินสด')}
+          />
 
           <div className="grid grid-cols-2 gap-4">
             <div>
@@ -748,6 +793,7 @@ export function POTransitionModal({ quotation, isClosedStatus = false, onConfirm
               })
             }}
             disabled={
+              Boolean(poCreditEval?.blocked) ||
               ((jobType !== 'สินค้าฝากขาย' && jobType !== 'งานขาย') && !workName?.trim()) ||
               !salesOrderDate ||
               !deliveryDate ||

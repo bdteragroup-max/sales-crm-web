@@ -216,6 +216,27 @@ export async function createProject(data: any) {
     const sanitizedData = sanitizeProjectDateFields(data);
     const { companyCode, ...projectDataRaw } = sanitizedData;
 
+    if (!projectDataRaw.jobId && companyCode) {
+      const targetCustomer = (projectDataRaw.clientName || projectDataRaw.name || "").trim();
+      if (targetCustomer) {
+        const { verifyCustomerCreditForTransaction } = await import(
+          "@/app/actions/accountingCredit"
+        );
+        const creditCheck = await verifyCustomerCreditForTransaction({
+          customerName: targetCustomer,
+          stage: "JOB_OPEN",
+          dealAmount: Number(projectDataRaw.projectValue) || 0,
+          paymentMethod: projectDataRaw.paymentMethod || "เครดิต",
+        });
+        if (!creditCheck.allowed) {
+          throw new Error(
+            creditCheck.error ||
+              "ไม่สามารถเปิดโครงการและงานใหม่ได้เนื่องจากลูกค้าติดเงื่อนไขวงเงินเครดิต"
+          );
+        }
+      }
+    }
+
     const txResult = await prisma.$transaction(async (tx) => {
       const lockKeys = [
         "project_seq",
@@ -396,6 +417,9 @@ export async function createProject(data: any) {
     return JSON.parse(JSON.stringify(txResult.project));
   } catch (error) {
     console.error("Error creating project:", error);
+    if (error instanceof Error && error.message) {
+      throw error;
+    }
     throw new Error("Failed to create project");
   }
 }

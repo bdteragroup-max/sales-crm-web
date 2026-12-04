@@ -3,16 +3,10 @@ import { getUser } from "@/app/lib/dal"
 import prisma from "@/app/lib/db"
 import { hydrateRequisitionExtendedSingle } from "@/app/lib/requisitionSignaturesDb"
 import { notFound } from "next/navigation"
-import { Sarabun } from "next/font/google"
+import { sarabunFont as sarabun } from "@/app/lib/localFonts"
 import RequisitionPDFClient from "./RequisitionPDFClient"
 
 export const dynamic = "force-dynamic"
-
-const sarabun = Sarabun({
-  weight: ["400", "500", "600", "700"],
-  subsets: ["latin", "thai"],
-  display: "swap",
-})
 
 export async function generateMetadata({
   params,

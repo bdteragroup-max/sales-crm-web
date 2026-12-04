@@ -263,7 +263,29 @@ export async function deleteJob(jobId: string): Promise<{ success: true } | { su
   return { success: true };
 }
 
-export async function createStandaloneJob(data: { customerName: string; item: string; companyCode: string; jobType: string }) {
+export async function createStandaloneJob(data: {
+  customerName: string;
+  item: string;
+  companyCode: string;
+  jobType: string;
+  paymentMethod?: string;
+}) {
+  const { verifyCustomerCreditForTransaction } = await import(
+    "@/app/actions/accountingCredit"
+  );
+  const creditCheck = await verifyCustomerCreditForTransaction({
+    customerName: data.customerName,
+    stage: "JOB_OPEN",
+    dealAmount: 0,
+    paymentMethod: data.paymentMethod || "เครดิต",
+  });
+  if (!creditCheck.allowed) {
+    throw new Error(
+      creditCheck.error ||
+        "ไม่สามารถเปิดงานได้เนื่องจากลูกค้าติดเงื่อนไขวงเงินเครดิต"
+    );
+  }
+
   const { generateJobNumber } = await import("@/app/lib/job-utils");
   const { getSteps, getNextStep } = await import("@/app/lib/job-workflow");
   const closedDate = new Date();
@@ -276,6 +298,7 @@ export async function createStandaloneJob(data: { customerName: string; item: st
       jobNumber,
       companyCode: data.companyCode,
       jobType: data.jobType,
+      paymentMethod: data.paymentMethod || undefined,
       month: closedDate.getMonth() + 1,
       yearBe: (closedDate.getFullYear() + 543) % 100,
       dateClosed: closedDate,

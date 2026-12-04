@@ -4,6 +4,7 @@ import prisma from '@/app/lib/db'
 import { redirect } from "next/navigation";
 import Sidebar from '@/app/components/Sidebar';
 import NewProjectClient from "./NewProjectClient";
+import { enrichUsersWithNicknames } from '@/app/lib/userNicknames';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,11 +23,25 @@ export default async function NewProjectPage(props: { searchParams?: Promise<any
 
   if (!user || !user.isActive) redirect('/')
 
-  // Get all users for team assignment
-  const users = await prisma.user.findMany({
+  // Get all users for team assignment (with nicknames for search)
+  const rawUsers = await prisma.user.findMany({
     where: { isActive: true },
-    select: { id: true, fullName: true, role: true }
+    select: {
+      id: true,
+      employeeId: true,
+      fullName: true,
+      role: true,
+      isActive: true,
+      employeeSale: {
+        select: {
+          nickname: true,
+          department: true,
+        },
+      },
+    },
+    orderBy: { fullName: 'asc' },
   });
+  const users = await enrichUsersWithNicknames(rawUsers);
 
   // Get jobs that can be linked
   let jobs = await prisma.job.findMany({

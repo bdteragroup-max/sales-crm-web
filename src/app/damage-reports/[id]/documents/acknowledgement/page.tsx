@@ -4,13 +4,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import PrintDocButton from "@/app/damage-reports/PrintDocButton";
-import { Sarabun } from "next/font/google";
-
-const sarabun = Sarabun({
-  weight: ["400", "500", "600", "700"],
-  subsets: ["latin", "thai"],
-  display: "swap",
-});
+import { sarabunFont as sarabun } from "@/app/lib/localFonts";
 
 export const metadata = {
   title: "หนังสือรับทราบผลการตรวจสอบข้อเท็จจริง | Damage Report",

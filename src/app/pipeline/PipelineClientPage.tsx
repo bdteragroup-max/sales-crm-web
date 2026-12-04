@@ -966,8 +966,11 @@ export default function PipelineClientPage({
       {pendingTransition?.type === 'quotation' && (
         <QuotationTransitionModal
           quotation={pendingTransition.quotation}
-          onConfirm={(qtNumber) => {
-            executeMove(pendingTransition.id, pendingTransition.nextDbStatus, { quotationNumber: qtNumber });
+          onConfirm={(qtNumber, paymentMethod) => {
+            executeMove(pendingTransition.id, pendingTransition.nextDbStatus, {
+              quotationNumber: qtNumber,
+              ...(paymentMethod ? { paymentMethod } : {}),
+            });
             setPendingTransition(null);
           }}
           onCancel={() => setPendingTransition(null)}

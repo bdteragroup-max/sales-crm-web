@@ -5,6 +5,7 @@ import { getUser } from '@/app/lib/dal'
 import { revalidatePath } from 'next/cache'
 import { isSuperUser, isMarketingManager as checkMarketingManager, isSalesOrMarketingManager } from '@/app/lib/roleHelper'
 import { getRecursiveSubordinateEmpIds } from '@/app/lib/subordinates'
+import { ensureDefaultCompanyMonthlyTargets } from '@/app/lib/companyTargets'
 
 export async function upsertMonthlyTarget(data: {
   userId?: string | null
@@ -71,6 +72,7 @@ export async function upsertMonthlyTarget(data: {
     revalidatePath('/')
     revalidatePath('/settings')
     revalidatePath('/dashboard')
+    revalidatePath('/tv-views/sales')
     return { success: true, data: target }
   } catch (error) {
     console.error('Error saving target:', error)
@@ -81,6 +83,8 @@ export async function upsertMonthlyTarget(data: {
 export async function getMonthlyTargets(month: number, year: number) {
   const user = await getUser()
   if (!user) return []
+
+  await ensureDefaultCompanyMonthlyTargets(year)
 
   const isManager = isSalesOrMarketingManager(user.role)
 

@@ -37,6 +37,7 @@ import DynamicInstallmentsBuilder, {
   DepositConfig,
 } from "../../components/DynamicInstallmentsBuilder";
 import SearchableTeamSelect from "../../components/SearchableTeamSelect";
+import SearchableManagerSelect from "../../components/SearchableManagerSelect";
 import { resolveProjectAmounts } from "@/app/lib/project-utils";
 import { formatDateForInput, parseDateInput } from "@/utils/thai-date";
 
@@ -892,23 +893,15 @@ export default function EditProjectClient({
                 <span>ผู้จัดการโครงการ (Project Manager)</span>
                 <span className="text-red-600">*</span>
               </label>
-              <select
-                name="managerId"
-                required
+              <SearchableManagerSelect
                 value={formData.managerId}
-                onChange={handleInputChange}
-                className="w-full px-3.5 py-2.5 text-xs bg-gray-50/60 border border-gray-200 rounded-xl focus:ring-2 focus:ring-red-500/10 focus:border-red-500 outline-none text-gray-900 font-medium transition-all cursor-pointer"
-              >
-                <option value="">-- เลือกผู้จัดการโครงการ --</option>
-                {users
-                  .filter((u: any) => u.isActive !== false || u.id === formData.managerId)
-                  .map((u: any) => (
-                    <option key={u.id} value={u.id}>
-                      {u.fullName}
-                      {u.isActive === false ? " (พ้นสภาพ)" : ""} ({u.role || "สมาชิก"})
-                    </option>
-                  ))}
-              </select>
+                onChange={(val) =>
+                  setFormData((prev) => ({ ...prev, managerId: val }))
+                }
+                users={users}
+                required
+                size="sm"
+              />
             </div>
 
             {/* Province (Left) */}

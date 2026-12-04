@@ -3,9 +3,5 @@ export default function DisplayLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return (
-    <div className="min-h-screen bg-gray-50">
-      {children}
-    </div>
-  );
+  return <div className="min-h-screen bg-[#060b16]">{children}</div>;
 }

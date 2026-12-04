@@ -3,15 +3,9 @@
 import React, { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import { Printer, ArrowLeft } from "lucide-react";
-import { Sarabun } from "next/font/google";
+import { sarabunFont as sarabun } from "@/app/lib/localFonts";
 import { getCompanyPrintInfo } from "@/app/repair-orders/lib/companyHelpers";
 import { computeRepairChecklistSummary } from "@/app/repair-orders/lib/checklistHelpers";
-
-const sarabun = Sarabun({
-  weight: ["400", "500", "600", "700"],
-  subsets: ["latin", "thai"],
-  display: "swap",
-});
 
 
 export default function RepairOrderPrintPage({ params }: { params: Promise<{ id: string }> }) {

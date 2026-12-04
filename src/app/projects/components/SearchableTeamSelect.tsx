@@ -6,8 +6,9 @@ import { Search, ChevronDown, Check, X, Users, User, ShieldCheck } from "lucide-
 export interface TeamMemberOption {
   id: string;
   fullName: string;
+  nickname?: string | null;
   role?: string;
-  department?: string;
+  department?: string | null;
   isActive?: boolean;
 }
 
@@ -27,7 +28,7 @@ export default function SearchableTeamSelect({
   label,
   subtitle,
   placeholder = "คลิกเพื่อค้นหาและเลือก...",
-  searchPlaceholder = "พิมพ์เพื่อค้นหาชื่อ หรือแผนก...",
+  searchPlaceholder = "พิมพ์เพื่อค้นหาชื่อจริง, ชื่อเล่น หรือแผนก...",
   users,
   selectedIds,
   onChange,
@@ -66,16 +67,22 @@ export default function SearchableTeamSelect({
     [users]
   );
 
-  // Filter users based on search
+  // Filter users based on search (fullName, nickname, role, department)
   const filteredUsers = useMemo(() => {
     if (!searchTerm.trim()) return selectableUsers;
     const q = searchTerm.toLowerCase();
-    return selectableUsers.filter(
-      (u) =>
-        u.fullName?.toLowerCase().includes(q) ||
+    const qCompact = q.replace(/\s+/g, "");
+    return selectableUsers.filter((u) => {
+      const full = u.fullName?.toLowerCase() || "";
+      const fullCompact = full.replace(/\s+/g, "");
+      return (
+        full.includes(q) ||
+        fullCompact.includes(qCompact) ||
+        u.nickname?.toLowerCase().includes(q) ||
         u.role?.toLowerCase().includes(q) ||
         u.department?.toLowerCase().includes(q)
-    );
+      );
+    });
   }, [selectableUsers, searchTerm]);
 
   // Selected user objects
@@ -170,6 +177,10 @@ export default function SearchableTeamSelect({
                 </span>
                 <span className="truncate max-w-[160px]">
                   {user.fullName}
+                  {user.nickname &&
+                  !user.fullName?.toLowerCase().includes(`(${user.nickname.toLowerCase()})`)
+                    ? ` (${user.nickname})`
+                    : ""}
                   {user.isActive === false ? " (พ้นสภาพ)" : ""}
                 </span>
                 {!disabled && (
@@ -302,6 +313,12 @@ export default function SearchableTeamSelect({
                             }`}
                         >
                           {user.fullName}
+                          {user.nickname &&
+                          !user.fullName?.toLowerCase().includes(`(${user.nickname.toLowerCase()})`) ? (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-red-50 text-red-600 text-[10px] font-black">
+                              {user.nickname}
+                            </span>
+                          ) : null}
                         </p>
                         {user.role && (
                           <p className="text-[10px] text-gray-400 font-medium truncate">

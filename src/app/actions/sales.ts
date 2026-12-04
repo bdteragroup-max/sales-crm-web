@@ -590,6 +590,28 @@ export async function saveSalesData(formData: FormData) {
       return { success: false, error: "กรุณาระบุวันเปิด P/O (Please enter PO Date)" };
     }
 
+    let creditWarningMessage: string | undefined = undefined;
+    if (!isLostStatus) {
+      const { verifyCustomerCreditForTransaction } = await import(
+        "@/app/actions/accountingCredit"
+      );
+      const creditCheck = await verifyCustomerCreditForTransaction({
+        customerName: normalizedName,
+        companyId: company.id,
+        taxId: company.taxId,
+        stage: isClosedQuotationStatus(status) ? "JOB_OPEN" : "QUOTATION",
+        dealAmount: actualClosingAmount || totalAmountBeforeVat || 0,
+        paymentMethod,
+      });
+      if (!creditCheck.allowed) {
+        return {
+          success: false,
+          error: creditCheck.error || "ไม่สามารถบันทึกได้เนื่องจากติดเงื่อนไขวงเงินเครดิตลูกค้า",
+        };
+      }
+      creditWarningMessage = creditCheck.warning;
+    }
+
     const serviceCallIdRaw = (formData.get("serviceCallId") as string)?.trim() || "";
     if (serviceCallIdRaw) {
       const { ensureServiceCallExtendedSchema } = await import("@/app/actions/service-calls");
@@ -660,7 +682,7 @@ export async function saveSalesData(formData: FormData) {
     // Auto-create an Order & Job if status is closed (เปิดบิลแล้ว / PO...)
     let awardedGold = 0;
     let awardMessage = '';
-    let accountingWarning: string | undefined = undefined;
+    let accountingWarning: string | undefined = creditWarningMessage;
     if (isClosedQuotationStatus(status)) {
       const syncResult = await syncClosedQuotationEntities({
         quotationId: newQuotation.id,
@@ -685,7 +707,10 @@ export async function saveSalesData(formData: FormData) {
         companyCode: formData.get("companyCode") as string,
         jobDocumentsRaw: formData.get("jobDocuments") as string,
       });
-      accountingWarning = syncResult?.accountingWarning;
+      accountingWarning =
+        [creditWarningMessage, syncResult?.accountingWarning]
+          .filter(Boolean)
+          .join(" | ") || undefined;
     }
 
     // If this Quotation was opened from a ServiceCallLog, automatically create/update RepairDelivery (ใบส่งมอบงาน) with photos & signatures
@@ -879,10 +904,37 @@ export async function updateSalesData(quotationId: string, formData: FormData) {
       return { success: false, error: "กรุณาระบุวันเปิด P/O (Please enter PO Date)" };
     }
 
+    let creditWarningMessage: string | undefined = undefined;
+    if (!isLostStatus) {
+      const { verifyCustomerCreditForTransaction } = await import(
+        "@/app/actions/accountingCredit"
+      );
+      const creditCheck = await verifyCustomerCreditForTransaction({
+        customerName: normalizedName,
+        companyId: company.id,
+        taxId: company.taxId,
+        stage: isClosedQuotationStatus(status) ? "JOB_OPEN" : "QUOTATION",
+        dealAmount: actualClosingAmount || totalAmountBeforeVat || 0,
+        paymentMethod,
+      });
+      if (!creditCheck.allowed) {
+        return {
+          success: false,
+          error: creditCheck.error || "ไม่สามารถบันทึกได้เนื่องจากติดเงื่อนไขวงเงินเครดิตลูกค้า",
+        };
+      }
+      creditWarningMessage = creditCheck.warning;
+    }
+
     // Detect if status actually changed
     const existingQuotation = await prisma.quotation.findUnique({
       where: { id: quotationId },
-      select: { status: true }
+      select: {
+        status: true,
+        companyId: true,
+        actualClosingAmount: true,
+        totalAmountBeforeVat: true,
+      },
     });
     const safeStatus = (existingQuotation?.status !== 'หมดอายุ' && status === 'หมดอายุ') ? (existingQuotation?.status || 'เสนอราคา') : status;
     const statusActuallyChanged = existingQuotation?.status !== safeStatus;
@@ -895,6 +947,43 @@ export async function updateSalesData(quotationId: string, formData: FormData) {
       if (!exitCheck.allowed) {
         return { success: false, error: exitCheck.error };
       }
+    }
+
+    let updateCreditWarning: string | undefined = undefined;
+    if (!isLostStatus) {
+      const wasAlreadyClosed = isClosedQuotationStatus(existingQuotation?.status);
+      const isNowClosed = isClosedQuotationStatus(safeStatus);
+      const newDealAmt = actualClosingAmount || totalAmountBeforeVat || 0;
+      const oldDealAmt =
+        Number(existingQuotation?.actualClosingAmount) ||
+        Number(existingQuotation?.totalAmountBeforeVat) ||
+        0;
+      const companyChanged =
+        existingQuotation?.companyId && existingQuotation.companyId !== company.id;
+
+      const shouldEnforceStrictJobOpen =
+        isNowClosed &&
+        (!wasAlreadyClosed || Boolean(companyChanged) || newDealAmt > oldDealAmt + 1);
+
+      const { verifyCustomerCreditForTransaction } = await import(
+        "@/app/actions/accountingCredit"
+      );
+      const creditCheck = await verifyCustomerCreditForTransaction({
+        customerName: normalizedName,
+        companyId: company.id,
+        taxId: company.taxId,
+        stage: shouldEnforceStrictJobOpen ? "JOB_OPEN" : "QUOTATION",
+        dealAmount: newDealAmt,
+        paymentMethod,
+        excludeQuotationId: quotationId,
+      });
+      if (!creditCheck.allowed) {
+        return {
+          success: false,
+          error: creditCheck.error || "ไม่สามารถบันทึกได้เนื่องจากติดเงื่อนไขวงเงินเครดิตลูกค้า",
+        };
+      }
+      updateCreditWarning = creditCheck.warning;
     }
 
     const updatedQuotation = await prisma.quotation.update({
@@ -935,7 +1024,7 @@ export async function updateSalesData(quotationId: string, formData: FormData) {
     // Auto-create an Order & Job if status is closed (เปิดบิลแล้ว / PO...)
     let awardedGold = 0;
     let awardMessage = '';
-    let accountingWarning: string | undefined = undefined;
+    let accountingWarning: string | undefined = updateCreditWarning;
     if (isClosedQuotationStatus(safeStatus)) {
       const syncResult = await syncClosedQuotationEntities({
         quotationId: updatedQuotation.id,
@@ -960,7 +1049,10 @@ export async function updateSalesData(quotationId: string, formData: FormData) {
         companyCode: formData.get("companyCode") as string,
         jobDocumentsRaw: formData.get("jobDocuments") as string,
       });
-      accountingWarning = syncResult?.accountingWarning;
+      accountingWarning =
+        [updateCreditWarning, syncResult?.accountingWarning]
+          .filter(Boolean)
+          .join(" | ") || undefined;
     }
 
     // Check linked Jobs for Accounting Pre-VAT Amount Verification reconciliation

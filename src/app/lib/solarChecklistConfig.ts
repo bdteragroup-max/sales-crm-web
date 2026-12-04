@@ -86,6 +86,7 @@ export const POST_INSTALL_PHOTOS: SolarChecklistItemDef[] = [
   { key: 'zero_export', label: '6. อุปกรณ์กันย้อน (Zero Export)' },
   { key: 'protection_devices', label: '7. อุปกรณ์กันไฟรั่ว (RCCB, RCBO, CB)' },
   { key: 'overall', label: '8. รูปภาพรวมจุดติดตั้ง (มุมกว้าง)' },
+  { key: 'inverter_setting', label: '9. การตั้งค่าอินเวอร์เตอร์ (Inverter Setting กฟภ./กฟน.)' },
 ];
 
 export const HV_CHECKLIST: SolarChecklistItemDef[] = [

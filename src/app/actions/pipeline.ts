@@ -57,7 +57,10 @@ export async function updateQuotationStatus(
   try {
     const quotation = await prisma.quotation.findUnique({
       where: { id },
-      include: { company: true }
+      include: {
+        company: true,
+        jobs: { select: { id: true, paymentMethod: true } },
+      },
     });
 
     if (!quotation) {
@@ -83,6 +86,48 @@ export async function updateQuotationStatus(
       if (!exitCheck.allowed) {
         return { success: false, error: exitCheck.error };
       }
+    }
+
+    const isLostTarget =
+      Boolean(newStatus) &&
+      (newStatus.startsWith('ปฏิเสธ') || newStatus.startsWith('ยกเลิก'));
+    const isNowClosed = isClosedQuotationStatus(newStatus);
+    const wasAlreadyClosed = isClosedQuotationStatus(quotation.status);
+    let pipelineCreditWarning: string | undefined = undefined;
+
+    if (!isLostTarget && (isNowClosed || newStatus === 'เสนอราคา' || newStatus.includes('พิจารณา'))) {
+      const { verifyCustomerCreditForTransaction } = await import(
+        "@/app/actions/accountingCredit"
+      );
+      const effectivePaymentMethod =
+        extra?.paymentMethod || quotation.jobs?.[0]?.paymentMethod || undefined;
+      const shouldEnforceJobOpen =
+        isNowClosed &&
+        (!wasAlreadyClosed ||
+          Boolean(extra?.companyId && extra.companyId !== quotation.companyId));
+
+      const creditCheck = await verifyCustomerCreditForTransaction({
+        customerName: quotation.company?.companyName,
+        companyId: extra?.companyId || quotation.companyId,
+        taxId: quotation.company?.taxId,
+        stage: shouldEnforceJobOpen ? "JOB_OPEN" : "QUOTATION",
+        dealAmount:
+          Number(quotation.actualClosingAmount) ||
+          Number(quotation.totalAmountBeforeVat) ||
+          0,
+        paymentMethod: effectivePaymentMethod,
+        excludeQuotationId: quotation.id,
+      });
+
+      if (!creditCheck.allowed) {
+        return {
+          success: false,
+          error:
+            creditCheck.error ||
+            "ไม่สามารถเปลี่ยนสถานะดีลได้เนื่องจากติดเงื่อนไขวงเงินเครดิตลูกค้า",
+        };
+      }
+      pipelineCreditWarning = creditCheck.warning;
     }
 
     const updateData: any = { 
@@ -131,7 +176,7 @@ export async function updateQuotationStatus(
 
     let awardedGold = 0;
     let awardMessage = '';
-    let accountingWarning: string | undefined = undefined;
+    let accountingWarning: string | undefined = pipelineCreditWarning;
     // Auto-create an Order if status is closed (เปิดบิลแล้ว / PO...)
     if (isClosedQuotationStatus(newStatus)) {
       await ensureQuotationOrder({
@@ -166,7 +211,9 @@ export async function updateQuotationStatus(
         jobDocuments: extra?.jobDocuments,
       });
       if (jobSync.accountingWarnings.length > 0) {
-        accountingWarning = jobSync.accountingWarnings.join(" | ");
+        accountingWarning = [pipelineCreditWarning, ...jobSync.accountingWarnings]
+          .filter(Boolean)
+          .join(" | ");
       }
     }
 

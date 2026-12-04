@@ -1,14 +1,8 @@
 import { getUser } from "@/app/lib/dal";
 import { getServiceCallLogById } from "@/app/actions/service-calls";
 import { notFound } from "next/navigation";
-import { Sarabun } from "next/font/google";
+import { sarabunFont as sarabun } from "@/app/lib/localFonts";
 import PrintButton from "./PrintButton";
-
-const sarabun = Sarabun({
-  weight: ["400", "600", "700"],
-  subsets: ["latin", "thai"],
-  display: "swap",
-});
 
 export const metadata = {
   title: "ใบรายงานการตรวจสอบและบริการหน้างาน (Service Call Report) | Sales CRM",

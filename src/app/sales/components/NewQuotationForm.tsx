@@ -31,6 +31,8 @@ import { createClient } from '@/utils/supabase/client';
 import CabinetDocumentSection from './CabinetDocumentSection';
 import { calculateQuotationExpiration } from '@/utils/quotation-expiration';
 import { evaluateAccountingAmountReconciliation } from '@/app/lib/accounting-reconciliation';
+import CustomerCreditBanner from '@/app/components/CustomerCreditBanner';
+import type { CreditEnforcementEvaluation } from '@/app/lib/creditEnforcement';
 import Swal from 'sweetalert2';
 
 interface NewQuotationFormProps {
@@ -485,6 +487,16 @@ export default function NewQuotationForm({ businessTypes = [], initialData, curr
   });
 
   const isLostStatus = status && (status.startsWith('ปฏิเสธ') || status.startsWith('ยกเลิก'));
+  const isClosedStage = Boolean(
+    status?.startsWith('PO') || status === 'Invoice Opened' || status === 'เปิดบิลแล้ว'
+  );
+  const effectiveDealAmount =
+    Number(formData.actualClosingAmount) > 0
+      ? Number(formData.actualClosingAmount)
+      : totalBeforeVat;
+  const effectivePaymentMethod = formData.paymentMethod || 'เครดิต';
+  const [creditEvaluation, setCreditEvaluation] =
+    useState<CreditEnforcementEvaluation | null>(null);
 
   const [showCoinModal, setShowCoinModal] = useState(false);
   const [coinModalData, setCoinModalData] = useState({ gold: 0, message: '' });
@@ -498,6 +510,24 @@ export default function NewQuotationForm({ businessTypes = [], initialData, curr
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (submitLockRef.current) return;
+
+    if (!isLostStatus && creditEvaluation?.blocked) {
+      const choice = await Swal.fire({
+        icon: 'error',
+        title: creditEvaluation.headline,
+        text: creditEvaluation.message,
+        showCancelButton: true,
+        confirmButtonColor: '#059669',
+        cancelButtonColor: '#64748b',
+        confirmButtonText: 'สลับเป็นชำระ "เงินสด"',
+        cancelButtonText: 'กลับไปตรวจสอบ',
+      });
+      if (choice.isConfirmed) {
+        setFormData((prev: any) => ({ ...prev, paymentMethod: 'เงินสด' }));
+      }
+      return;
+    }
+
     submitLockRef.current = true;
     setIsSubmitting(true);
     setMessage('');
@@ -885,6 +915,23 @@ export default function NewQuotationForm({ businessTypes = [], initialData, curr
                     onChange={handleInputChange} 
                   />
                 </div>
+
+                {!isLostStatus && (
+                  <CustomerCreditBanner
+                    customerName={formData.companyName || ''}
+                    companyId={selectedCompanyId}
+                    taxId={formData.taxId || ''}
+                    stage={isClosedStage ? 'JOB_OPEN' : 'QUOTATION'}
+                    dealAmount={effectiveDealAmount}
+                    paymentMethod={effectivePaymentMethod}
+                    excludeQuotationId={isEditing ? initialData?.id : null}
+                    compact
+                    onEvaluationChange={(ev) => setCreditEvaluation(ev)}
+                    onSwitchToCash={() =>
+                      setFormData((prev: any) => ({ ...prev, paymentMethod: 'เงินสด' }))
+                    }
+                  />
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <SelectField 

@@ -9,6 +9,10 @@ import { isSuperUser, isReadOnlyExecutive, isMarketingManager as checkMarketingM
 import { getRecursiveSubordinateEmpIds } from '@/app/lib/subordinates';
 import { buildThaiPersonNameVariants } from '@/app/lib/personName';
 import { calculateQuotationExpiration } from '@/utils/quotation-expiration';
+import {
+  ensureDefaultCompanyMonthlyTargets,
+  resolveCompanyMonthlyTargetFromRows,
+} from '@/app/lib/companyTargets';
 
 export const dynamic = 'force-dynamic';
 
@@ -389,7 +393,10 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
 
   // ── Auto-expire open quotations whose validity has ended (throttled per 5 min) ──
   const now = new Date();
-  await runAutoExpireSweepIfDue(now);
+  await Promise.all([
+    runAutoExpireSweepIfDue(now),
+    ensureDefaultCompanyMonthlyTargets(refYear),
+  ]);
 
   // Parallel data fetching for all metrics
   const [
@@ -838,23 +845,43 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
   let targetMTD = 0;
   let targetQTD = 0;
 
+  const isUnfilteredCompanyView =
+    (isSuper || isMarketingManager) &&
+    salespersonIds.length === 0 &&
+    !province &&
+    !equipmentType;
+
+  const getCompanyMonthTarget = (m: number, y: number) =>
+    resolveCompanyMonthlyTargetFromRows(monthlyTargetResult as any[], m, y);
+
   if (isManager && salespersonIds.length === 0) {
     // Manager looking at whole team: sum the targets of active subordinates who have targets assigned
-    targetMTD = (monthlyTargetResult as any[]).
-      filter((t) => t.month === currentMonth && t.userId !== null && subordinateIds.includes(t.userId)).
+    const repMtdSum = (monthlyTargetResult as any[]).
+      filter((t) => t.month === currentMonth && t.year === refYear && t.userId !== null && subordinateIds.includes(t.userId)).
       reduce((sum, t) => sum + (t.amount || 0), 0);
 
-    targetQTD = (monthlyTargetResult as any[]).
-      filter((t) => currentQuarterMonths.includes(t.month) && t.userId !== null && subordinateIds.includes(t.userId)).
+    const repQtdSum = (monthlyTargetResult as any[]).
+      filter((t) => currentQuarterMonths.includes(t.month) && t.year === refYear && t.userId !== null && subordinateIds.includes(t.userId)).
       reduce((sum, t) => sum + (t.amount || 0), 0);
+
+    targetMTD = isUnfilteredCompanyView
+      ? Math.max(getCompanyMonthTarget(currentMonth, refYear), repMtdSum)
+      : repMtdSum;
+
+    targetQTD = isUnfilteredCompanyView
+      ? Math.max(
+          currentQuarterMonths.reduce((s, m) => s + getCompanyMonthTarget(m, refYear), 0),
+          repQtdSum
+        )
+      : repQtdSum;
   } else {
     // Single salesperson or specific filtered salespeople: sum their individual targets
     targetMTD = (monthlyTargetResult as any[]).
-      filter((t) => t.month === currentMonth && t.userId !== null && filterIds.includes(t.userId)).
+      filter((t) => t.month === currentMonth && t.year === refYear && t.userId !== null && filterIds.includes(t.userId)).
       reduce((sum, t) => sum + (t.amount || 0), 0);
 
     targetQTD = (monthlyTargetResult as any[]).
-      filter((t) => currentQuarterMonths.includes(t.month) && t.userId !== null && filterIds.includes(t.userId)).
+      filter((t) => currentQuarterMonths.includes(t.month) && t.year === refYear && t.userId !== null && filterIds.includes(t.userId)).
       reduce((sum, t) => sum + (t.amount || 0), 0);
   }
 
@@ -1000,9 +1027,12 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
 
   let prevTargetMTD = 0;
   if (isManager && salespersonIds.length === 0) {
-    prevTargetMTD = (monthlyTargetResult as any[]).
+    const prevSubSum = (monthlyTargetResult as any[]).
       filter((t) => t.month === prevMonthIdx + 1 && t.year === prevMonthYear && t.userId !== null && subordinateIds.includes(t.userId)).
       reduce((sum, t) => sum + (t.amount || 0), 0);
+    prevTargetMTD = isUnfilteredCompanyView
+      ? Math.max(getCompanyMonthTarget(prevMonthIdx + 1, prevMonthYear), prevSubSum)
+      : prevSubSum;
   } else {
     prevTargetMTD = (monthlyTargetResult as any[]).
       filter((t) => t.month === prevMonthIdx + 1 && t.year === prevMonthYear && t.userId !== null && filterIds.includes(t.userId)).
@@ -1033,7 +1063,10 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
 
     let thisMonthTarget = 0;
     if (isManager && salespersonIds.length === 0) {
-      thisMonthTarget = (monthlyTargetResult as any[]).filter((t) => t.month === dMonth && t.year === dYear && t.userId !== null && subordinateIds.includes(t.userId)).reduce((sum, t) => sum + (t.amount || 0), 0);
+      const subMonthSum = (monthlyTargetResult as any[]).filter((t) => t.month === dMonth && t.year === dYear && t.userId !== null && subordinateIds.includes(t.userId)).reduce((sum, t) => sum + (t.amount || 0), 0);
+      thisMonthTarget = isUnfilteredCompanyView
+        ? Math.max(getCompanyMonthTarget(dMonth, dYear), subMonthSum)
+        : subMonthSum;
     } else {
       thisMonthTarget = (monthlyTargetResult as any[]).filter((t) => t.month === dMonth && t.year === dYear && t.userId !== null && filterIds.includes(t.userId)).reduce((sum, t) => sum + (t.amount || 0), 0);
     }
@@ -1062,7 +1095,10 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
     const prevLastDay = new Date(prevDYear, prevDMonth, 0).getDate();
     let prevMonthTarget = 0;
     if (isManager && salespersonIds.length === 0) {
-      prevMonthTarget = (monthlyTargetResult as any[]).filter((t) => t.month === prevDMonth && t.year === prevDYear && t.userId !== null && subordinateIds.includes(t.userId)).reduce((sum, t) => sum + (t.amount || 0), 0);
+      const prevSubMonthSum = (monthlyTargetResult as any[]).filter((t) => t.month === prevDMonth && t.year === prevDYear && t.userId !== null && subordinateIds.includes(t.userId)).reduce((sum, t) => sum + (t.amount || 0), 0);
+      prevMonthTarget = isUnfilteredCompanyView
+        ? Math.max(getCompanyMonthTarget(prevDMonth, prevDYear), prevSubMonthSum)
+        : prevSubMonthSum;
     } else {
       prevMonthTarget = (monthlyTargetResult as any[]).filter((t) => t.month === prevDMonth && t.year === prevDYear && t.userId !== null && filterIds.includes(t.userId)).reduce((sum, t) => sum + (t.amount || 0), 0);
     }

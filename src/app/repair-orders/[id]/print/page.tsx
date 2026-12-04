@@ -3,15 +3,9 @@
 import React, { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import { Printer, ArrowLeft } from "lucide-react";
-import { Sarabun } from "next/font/google";
+import { sarabunFont as sarabun } from "@/app/lib/localFonts";
 import { getCompanyPrintInfo } from "@/app/repair-orders/lib/companyHelpers";
 import { computeRepairChecklistSummary } from "@/app/repair-orders/lib/checklistHelpers";
-
-const sarabun = Sarabun({
-  weight: ["400", "500", "600", "700"],
-  subsets: ["latin", "thai"],
-  display: "swap",
-});
 
 
 export default function RepairOrderPrintPage({ params }: { params: Promise<{ id: string }> }) {
@@ -117,194 +111,195 @@ export default function RepairOrderPrintPage({ params }: { params: Promise<{ id:
           </div>
         </div>
 
-      {/* Title */}
-      <div className="ro-title">ใบรับซ่อม</div>
+        {/* Title */}
+        <div className="ro-title">ใบรับซ่อม</div>
 
-      {/* Info Grid */}
-      <div className="ro-info-grid">
-        <div className="ro-info-row"><span className="ro-lbl">เลขที่เอกสาร:</span><span className="ro-val">{data?.job?.jobNumber || '-'}</span></div>
-        <div className="ro-info-row"><span className="ro-lbl">เบอร์โทร:</span><span className="ro-val">{data?.phoneNumber || '-'}</span></div>
-        <div className="ro-info-row"><span className="ro-lbl">ชื่อลูกค้า:</span><span className="ro-val">{data?.customerCompany || '-'}</span></div>
-        <div className="ro-info-row"><span className="ro-lbl">รูปแบบงาน:</span><span className="ro-val">{data?.workType || '-'}</span></div>
-        <div className="ro-info-row"><span className="ro-lbl">เลขที่ JOB:</span><span className="ro-val">{data?.deliveryNoteNo || '-'}</span></div>
+        {/* Info Grid */}
+        <div className="ro-info-grid">
+          <div className="ro-info-row"><span className="ro-lbl">เลขที่เอกสาร:</span><span className="ro-val">{data?.job?.jobNumber || '-'}</span></div>
+          <div className="ro-info-row"><span className="ro-lbl">เบอร์โทร:</span><span className="ro-val">{data?.phoneNumber || '-'}</span></div>
+          <div className="ro-info-row"><span className="ro-lbl">ชื่อลูกค้า:</span><span className="ro-val">{data?.customerCompany || '-'}</span></div>
+          <div className="ro-info-row"><span className="ro-lbl">รูปแบบงาน:</span><span className="ro-val">{data?.workType || '-'}</span></div>
+          <div className="ro-info-row"><span className="ro-lbl">เลขที่ JOB:</span><span className="ro-val">{data?.deliveryNoteNo || '-'}</span></div>
 
-        <div className="ro-info-row"><span className="ro-lbl">เลขที่ Invoice:</span><span className="ro-val">{data?.invoiceNo || '-'}</span></div>
-        <div className="ro-info-row"><span className="ro-lbl">ผู้รับซ่อม:</span><span className="ro-val">{data?.receiverName || '-'}</span></div>
-        <div className="ro-info-row"><span className="ro-lbl">ส่งซ่อมโดย:</span><span className="ro-val">{data?.senderName || '-'}</span></div>
-        <div className="ro-info-row"><span className="ro-lbl">เซลล์ที่รับผิดชอบ:</span><span className="ro-val">{data?.salesPerson || '-'}</span></div>
-        <div className="ro-info-row ro-full"><span className="ro-lbl">ที่อยู่:</span><span className="ro-val">{data?.customerAddress || '-'}</span></div>
-      </div>
+          <div className="ro-info-row"><span className="ro-lbl">เลขที่ Invoice:</span><span className="ro-val">{data?.invoiceNo || '-'}</span></div>
+          <div className="ro-info-row"><span className="ro-lbl">ผู้รับซ่อม:</span><span className="ro-val">{data?.receiverName || '-'}</span></div>
+          <div className="ro-info-row"><span className="ro-lbl">ส่งซ่อมโดย:</span><span className="ro-val">{data?.senderName || '-'}</span></div>
+          <div className="ro-info-row"><span className="ro-lbl">เซลล์ที่รับผิดชอบ:</span><span className="ro-val">{data?.salesPerson || '-'}</span></div>
+          <div className="ro-info-row ro-full"><span className="ro-lbl">ที่อยู่:</span><span className="ro-val">{data?.customerAddress || '-'}</span></div>
+        </div>
 
-      {/* Product Table */}
-      <table className="ro-table">
-        <thead>
-          <tr>
-            <th style={{ width: '6%' }}>ลำดับ</th>
-            <th style={{ width: '14%' }}>ประเภทสินค้า</th>
-            <th style={{ width: '10%' }}>ยี่ห้อ</th>
-            <th style={{ width: '14%' }}>รุ่น/โมเดล</th>
-            <th style={{ width: '8%' }}>ขนาด</th>
-            <th style={{ width: '28%' }}>Serial No.</th>
-            <th style={{ width: '6%' }}>จำนวน</th>
-            <th style={{ width: '14%' }}>หมายเหตุ</th>
-          </tr>
-        </thead>
-        <tbody>
-          {displayItems.map((p: any, i: number) => (
-            <tr key={i}>
-              <td className="ro-center">{i + 1}</td>
-              <td>{p.type || '\u00A0'}</td>
-              <td>{p.brand || '\u00A0'}</td>
-              <td style={{ whiteSpace: 'nowrap' }}>{p.model || '\u00A0'}</td>
-              <td className="ro-center">{p.size || '\u00A0'}</td>
-              <td>{p.serial || '\u00A0'}</td>
-              <td className="ro-center">{p.qty || '\u00A0'}</td>
-              <td>{p.remark || '\u00A0'}</td>
+        {/* Product Table */}
+        <table className="ro-table">
+          <thead>
+            <tr>
+              <th style={{ width: '6%' }}>ลำดับ</th>
+              <th style={{ width: '14%' }}>ประเภทสินค้า</th>
+              <th style={{ width: '10%' }}>ยี่ห้อ</th>
+              <th style={{ width: '14%' }}>รุ่น/โมเดล</th>
+              <th style={{ width: '8%' }}>ขนาด</th>
+              <th style={{ width: '28%' }}>Serial No.</th>
+              <th style={{ width: '6%' }}>จำนวน</th>
+              <th style={{ width: '14%' }}>หมายเหตุ</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-
-      {/* Notes */}
-      <div className="ro-notes">
-        <div className="ro-notes-line">
-          <span className="ro-notes-label">อาการเสีย: </span>
-          <span className="ro-notes-value">{data?.symptoms || '-'}</span>
-        </div>
-        <div className="ro-notes-line">
-          <span className="ro-notes-label">การตั้งค่า: </span>
-          <span className="ro-notes-value">{data?.settings || '-'}</span>
-        </div>
-      </div>
-
-      {/* Checklist */}
-      <div className="ro-checklist-section">
-        <div className="ro-checklist-title">รายการตรวจสอบสภาพ</div>
-        <div className="ro-check-grid">
-          {checkedItems.map((row, ri) => {
-            const isFullCheck = (row.total > 0 && row.filled === row.total);
-            const isPartial   = (row.filled > 0 && row.filled < row.total);
-            const countLabel  = row.total > 0 ? `(${row.filled}/${row.total})` : '';
-            return (
-              <div className="ro-check-item" key={ri}>
-                <div className={`ro-check-box ${isFullCheck ? 'ro-checked' : (isPartial ? 'ro-partial' : '')}`}>
-                  {isFullCheck ? '✓' : (isPartial ? '!' : '')}
-                </div>
-                <span className="ro-check-label">{row.label}</span>
-                {row.total > 0 && <span className="ro-check-count">{countLabel}</span>}
-              </div>
-            );
-          })}
-        </div>
-        {productCount > 1 && itemsWithChecks.length > 0 && (
-          <div style={{ marginTop: '4px', fontSize: '9.5px', color: '#333', lineHeight: 1.35 }}>
-            {itemsWithChecks.map((s) => (
-              <div key={s.itemIndex}>
-                <b>รายการที่ {s.itemIndex + 1} ({s.title}):</b> {s.checkedLabels.join(', ')}
-              </div>
+          </thead>
+          <tbody>
+            {displayItems.map((p: any, i: number) => (
+              <tr key={i}>
+                <td className="ro-center">{i + 1}</td>
+                <td>{p.type || '\u00A0'}</td>
+                <td>{p.brand || '\u00A0'}</td>
+                <td style={{ whiteSpace: 'nowrap' }}>{p.model || '\u00A0'}</td>
+                <td className="ro-center">{p.size || '\u00A0'}</td>
+                <td>{p.serial || '\u00A0'}</td>
+                <td className="ro-center">{p.qty || '\u00A0'}</td>
+                <td>{p.remark || '\u00A0'}</td>
+              </tr>
             ))}
+          </tbody>
+        </table>
+
+        {/* Notes */}
+        <div className="ro-notes">
+          <div className="ro-notes-line">
+            <span className="ro-notes-label">อาการเสีย: </span>
+            <span className="ro-notes-value">{data?.symptoms || '-'}</span>
+          </div>
+          <div className="ro-notes-line">
+            <span className="ro-notes-label">การตั้งค่า: </span>
+            <span className="ro-notes-value">{data?.settings || '-'}</span>
+          </div>
+        </div>
+
+        {/* Checklist */}
+        <div className="ro-checklist-section">
+          <div className="ro-checklist-title">รายการตรวจสอบสภาพ</div>
+          <div className="ro-check-grid">
+            {checkedItems.map((row, ri) => {
+              const isFullCheck = (row.total > 0 && row.filled === row.total);
+              const isPartial = (row.filled > 0 && row.filled < row.total);
+              const countLabel = row.total > 0 ? `(${row.filled}/${row.total})` : '';
+              return (
+                <div className="ro-check-item" key={ri}>
+                  <div className={`ro-check-box ${isFullCheck ? 'ro-checked' : (isPartial ? 'ro-partial' : '')}`}>
+                    {isFullCheck ? '✓' : (isPartial ? '!' : '')}
+                  </div>
+                  <span className="ro-check-label">{row.label}</span>
+                  {row.total > 0 && <span className="ro-check-count">{countLabel}</span>}
+                </div>
+              );
+            })}
+          </div>
+          {productCount > 1 && itemsWithChecks.length > 0 && (
+            <div style={{ marginTop: '4px', fontSize: '9.5px', color: '#333', lineHeight: 1.35 }}>
+              {itemsWithChecks.map((s) => (
+                <div key={s.itemIndex}>
+                  <b>รายการที่ {s.itemIndex + 1} ({s.title}):</b> {s.checkedLabels.join(', ')}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Attached Images */}
+        {attachedImages.length > 0 && (
+          <div className="ro-images-section">
+            <div className="ro-images-title">รูปภาพแนบ:</div>
+            <div className="ro-images-grid">
+              {attachedImages.map((img, idx) => (
+                <div key={idx} className="ro-img-item">
+                  <img src={img.url} className="ro-img-thumb" alt={img.label} />
+                  <span className="ro-img-label">{img.label}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
-      </div>
 
-      {/* Attached Images */}
-      {attachedImages.length > 0 && (
-        <div className="ro-images-section">
-          <div className="ro-images-title">รูปภาพแนบ:</div>
-          <div className="ro-images-grid">
-            {attachedImages.map((img, idx) => (
-              <div key={idx} className="ro-img-item">
-                <img src={img.url} className="ro-img-thumb" alt={img.label} />
-                <span className="ro-img-label">{img.label}</span>
+        <hr className="ro-divider" />
+
+        {/* Signatures */}
+        <div className="ro-sign-section">
+          <div className="ro-sign-row">
+            <div className="ro-sign-block">
+              <div className="ro-sign-role">ผู้รับซ่อม</div>
+              <div className="ro-sign-sub">(บริษัท)</div>
+              <div className="ro-sig-space"></div>
+              <div className="ro-name-line-wrap">
+                <span>(</span><span className="ro-name-line">{data?.receiverName || ''}</span><span>)</span>
               </div>
-            ))}
+              <div className="ro-date-row">
+                <span className="ro-date-label">วันที่:</span>
+                <span className="ro-date-part">{rP.d}</span><span>/</span>
+                <span className="ro-date-part">{rP.m}</span><span>/</span>
+                <span className="ro-date-part">{rP.y}</span>
+              </div>
+            </div>
+            <div className="ro-sign-block">
+              <div className="ro-sign-role">ผู้ส่งคืน</div>
+              <div className="ro-sign-sub">(บริษัท)</div>
+              <div className="ro-sig-space"></div>
+              <div className="ro-name-line-wrap">
+                <span>(</span><span className="ro-name-line"></span><span>)</span>
+              </div>
+              <div className="ro-date-row">
+                <span className="ro-date-label">วันที่:</span>
+                <span className="ro-date-part">{stP.d}</span><span>/</span>
+                <span className="ro-date-part">{stP.m}</span><span>/</span>
+                <span className="ro-date-part">{stP.y}</span>
+              </div>
+            </div>
+          </div>
+          <div className="ro-sign-row">
+            <div className="ro-sign-block">
+              <div className="ro-sign-role">ผู้ส่งซ่อม</div>
+              <div className="ro-sign-sub">(ลูกค้า)</div>
+              <div className="ro-sig-space"></div>
+              <div className="ro-name-line-wrap">
+                <span>(</span><span className="ro-name-line">{data?.senderName || ''}</span><span>)</span>
+              </div>
+              <div className="ro-date-row">
+                <span className="ro-date-label">วันที่:</span>
+                <span className="ro-date-part">{sP.d}</span><span>/</span>
+                <span className="ro-date-part">{sP.m}</span><span>/</span>
+                <span className="ro-date-part">{sP.y}</span>
+              </div>
+            </div>
+            <div className="ro-sign-block">
+              <div className="ro-sign-role">ผู้รับคืน</div>
+              <div className="ro-sign-sub">(ลูกค้า)</div>
+              <div className="ro-sig-space"></div>
+              <div className="ro-name-line-wrap">
+                <span>(</span><span className="ro-name-line"></span><span>)</span>
+              </div>
+              <div className="ro-date-row">
+                <span className="ro-date-label">วันที่:</span>
+                <span className="ro-date-part">{rrP.d}</span><span>/</span>
+                <span className="ro-date-part">{rrP.m}</span><span>/</span>
+                <span className="ro-date-part">{rrP.y}</span>
+              </div>
+            </div>
           </div>
         </div>
-      )}
 
-      <hr className="ro-divider" />
-
-      {/* Signatures */}
-      <div className="ro-sign-section">
-        <div className="ro-sign-row">
-          <div className="ro-sign-block">
-            <div className="ro-sign-role">ผู้รับซ่อม</div>
-            <div className="ro-sign-sub">(บริษัท)</div>
-            <div className="ro-sig-space"></div>
-            <div className="ro-name-line-wrap">
-              <span>(</span><span className="ro-name-line">{data?.receiverName || ''}</span><span>)</span>
-            </div>
-            <div className="ro-date-row">
-              <span className="ro-date-label">วันที่:</span>
-              <span className="ro-date-part">{rP.d}</span><span>/</span>
-              <span className="ro-date-part">{rP.m}</span><span>/</span>
-              <span className="ro-date-part">{rP.y}</span>
-            </div>
+        {/* Footer */}
+        <div className="ro-footer">
+          <div className="ro-footnote">
+            <div className="ro-footnote-head">หมายเหตุ:</div>
+            1. โปรดตรวจสอบสินค้าก่อนรับคืน หากรับคืนแล้วบริษัทจะไม่รับผิดชอบความเสียหายหรือการสูญหายภายหลัง<br />
+            2. หากไม่มารับคืนภายใน 90 วัน บริษัทขอสงวนสิทธิ์ในการดำเนินการ<br />
+            3. กรุณาเก็บใบรับซ่อมไว้เพื่อเป็นหลักฐานในการรับคืนสินค้า
           </div>
-          <div className="ro-sign-block">
-            <div className="ro-sign-role">ผู้ส่งคืน</div>
-            <div className="ro-sign-sub">(บริษัท)</div>
-            <div className="ro-sig-space"></div>
-            <div className="ro-name-line-wrap">
-              <span>(</span><span className="ro-name-line"></span><span>)</span>
-            </div>
-            <div className="ro-date-row">
-              <span className="ro-date-label">วันที่:</span>
-              <span className="ro-date-part">{stP.d}</span><span>/</span>
-              <span className="ro-date-part">{stP.m}</span><span>/</span>
-              <span className="ro-date-part">{stP.y}</span>
-            </div>
-          </div>
-        </div>
-        <div className="ro-sign-row">
-          <div className="ro-sign-block">
-            <div className="ro-sign-role">ผู้ส่งซ่อม</div>
-            <div className="ro-sign-sub">(ลูกค้า)</div>
-            <div className="ro-sig-space"></div>
-            <div className="ro-name-line-wrap">
-              <span>(</span><span className="ro-name-line">{data?.senderName || ''}</span><span>)</span>
-            </div>
-            <div className="ro-date-row">
-              <span className="ro-date-label">วันที่:</span>
-              <span className="ro-date-part">{sP.d}</span><span>/</span>
-              <span className="ro-date-part">{sP.m}</span><span>/</span>
-              <span className="ro-date-part">{sP.y}</span>
-            </div>
-          </div>
-          <div className="ro-sign-block">
-            <div className="ro-sign-role">ผู้รับคืน</div>
-            <div className="ro-sign-sub">(ลูกค้า)</div>
-            <div className="ro-sig-space"></div>
-            <div className="ro-name-line-wrap">
-              <span>(</span><span className="ro-name-line"></span><span>)</span>
-            </div>
-            <div className="ro-date-row">
-              <span className="ro-date-label">วันที่:</span>
-              <span className="ro-date-part">{rrP.d}</span><span>/</span>
-              <span className="ro-date-part">{rrP.m}</span><span>/</span>
-              <span className="ro-date-part">{rrP.y}</span>
-            </div>
-          </div>
+          <div className="ro-code">FO-EN-03/REV.00</div>
         </div>
       </div>
-
-      {/* Footer */}
-      <div className="ro-footer">
-        <div className="ro-footnote">
-          <div className="ro-footnote-head">หมายเหตุ:</div>
-          1. โปรดตรวจสอบสินค้าก่อนรับคืน หากรับคืนแล้วบริษัทจะไม่รับผิดชอบความเสียหายหรือการสูญหายภายหลัง<br/>
-          2. หากไม่มารับคืนภายใน 90 วัน บริษัทขอสงวนสิทธิ์ในการดำเนินการ<br/>
-          3. กรุณาเก็บใบรับซ่อมไว้เพื่อเป็นหลักฐานในการรับคืนสินค้า
-        </div>
-        <div className="ro-code">FO-EN-03/REV.00</div>
-      </div>
-    </div>
-  );
-};
+    );
+  };
 
   return (
     <div className={`ro-print-wrapper ${sarabun.className} w-full h-full overflow-y-auto print:overflow-visible print:h-auto`}>
-      <style dangerouslySetInnerHTML={{ __html: `
+      <style dangerouslySetInnerHTML={{
+        __html: `
         @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap');
 
         @font-face {

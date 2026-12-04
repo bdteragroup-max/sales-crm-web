@@ -22,11 +22,15 @@ export default function SettingsClientPage({
   
   const [activeTab, setActiveTab] = useState<'sales' | 'telesales'>('sales')
   
-  // Sales targets state
+  // Sales targets state (default company/team monthly target = 120,000,000 THB)
   const [targets, setTargets] = useState<{ [key: string]: number }>(() => {
-    const initial: { [key: string]: number } = {}
+    const initial: { [key: string]: number } = { team: 120_000_000 }
     initialTargets.forEach(t => {
-      initial[t.userId || 'team'] = t.amount
+      if (t.userId) {
+        initial[t.userId] = t.amount
+      } else if (t.amount && t.amount > 0) {
+        initial['team'] = t.amount
+      }
     })
     return initial
   })

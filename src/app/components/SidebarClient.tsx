@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import {
   LayoutDashboard, Users, CalendarDays, Calendar, PhoneCall, Building2,
-  LogOut, TrendingUp, Settings, Bell, Loader2, Menu, X, GitCommit, Briefcase, Wrench, DollarSign, FileText, FileSignature, ExternalLink, ClipboardList, UserSquare, Calculator, FolderOpen, MapPin, ShoppingCart, Package, Boxes, Coins, Kanban, Activity, LifeBuoy, Tv, UserCircle, Layers, Check, Megaphone, ShieldCheck, FileCheck, Receipt, ClipboardCheck, ShieldAlert, RotateCcw, Sparkles, PanelLeftClose, PanelLeftOpen, Search, Sun, Truck
+  LogOut, TrendingUp, Settings, Bell, Loader2, Menu, X, GitCommit, Briefcase, Wrench, DollarSign, FileText, FileSignature, ExternalLink, ClipboardList, UserSquare, Calculator, FolderOpen, MapPin, ShoppingCart, Package, Boxes, Coins, Kanban, Activity, LifeBuoy, Tv, UserCircle, Layers, Check, Megaphone, ShieldCheck, FileCheck, Receipt, ClipboardCheck, ShieldAlert, RotateCcw, Sparkles, PanelLeftClose, PanelLeftOpen, Search, Sun, Truck, Zap
 } from 'lucide-react';
 import { isSuperUser, isReadOnlyExecutive, canManageAllPaymentRequests, canViewAllServiceCalls, isHeadOfSalesAndMarketing, isSalesOrMarketingManager, isSalesRepOrSalesManagerRole, isTransportStaff } from '@/app/lib/roleHelper';
 import { logout } from '@/app/actions/auth';
@@ -19,6 +19,12 @@ import {
   canSignSolarCleaningAsProjectMgr,
   canSignSolarCleaningAsServiceMgr,
 } from '@/app/lib/solarCleaningConfig';
+import {
+  canReviewPeaPermitAsAdmin,
+  canViewAllPeaPermitsRole,
+  isProjectAdminUserRole,
+} from '@/app/lib/peaPermitConfig';
+import { getPendingPeaPermitAdminCountAction } from '@/app/actions/peaPermits';
 import CoinMiniWidget from './CoinMiniWidget';
 import NotificationBell from './NotificationBell'; // HMR flush
 import OnlineUsersWidget from './OnlineUsersWidget';
@@ -41,6 +47,7 @@ type NavItem = { icon: React.ElementType; label: string; href: string };
 const executiveNav = [
   // ── 1. Executive Suite ──
   { icon: LayoutDashboard, label: 'Executive KPI (สรุปภาพรวมผู้บริหาร)', href: '/executive/kpi' },
+  { icon: Tv, label: 'บอร์ดทีวีฝ่ายขาย & เทเลเซลส์ (TV)', href: '/tv-views/sales' },
   { icon: GitCommit, label: 'Pipeline Forecast (คาดการณ์ยอดขาย)', href: '/executive/pipeline' },
   { icon: Bell, label: 'SLA & Bottleneck Monitor (ติดตามคอขวด)', href: '/executive/sla' },
 
@@ -51,6 +58,7 @@ const executiveNav = [
   { icon: ShieldAlert, label: 'ระบบแจ้งเคลม (Service Claims)', href: '/service/claims' },
   { icon: ShieldAlert, label: 'ติดตามสินค้าชำรุด (Damage Tracking)', href: '/damage-reports/accounting' },
   { icon: FolderOpen, label: 'ภาพรวมโครงการ (Projects Dashboard)', href: '/projects/dashboard' },
+  { icon: Zap, label: 'ขออนุญาตการไฟฟ้า (PEA)', href: '/projects/pea-permits' },
   { icon: ClipboardCheck, label: 'ล้างแผง & ตรวจเช็คระบบ (Inspection)', href: '/projects/solar-cleaning' },
   { icon: Boxes, label: 'ภาพรวมฝ่ายผลิต (Production Dashboard)', href: '/production/dashboard' },
   { icon: Wrench, label: 'ภาพรวมงานบริการ (Service Overview)', href: '/executive/service' },
@@ -81,6 +89,7 @@ const executiveNav = [
 
 const managerNav = [
   { icon: LayoutDashboard, label: 'ภาพรวมทีม', href: '/dashboard' },
+  { icon: Tv, label: 'บอร์ดทีวีฝ่ายขาย & เทเลเซลส์ (TV)', href: '/tv-views/sales' },
   { icon: Receipt, label: 'ขอเบิกจ่ายเงิน (Payment Request)', href: '/accounting/payment-requests/new' },
   { icon: FileCheck, label: 'ทะเบียนขอจ่ายเงิน/อนุมัติ (Payment Requests)', href: '/accounting/payment-requests' },
   { icon: Megaphone, label: 'กระดานการตลาด (Marketing Board)', href: '/marketing-board' },
@@ -106,6 +115,7 @@ const managerNav = [
 
 const repNav = [
   { icon: LayoutDashboard, label: 'ภาพรวมของฉัน', href: '/dashboard' },
+  { icon: Tv, label: 'บอร์ดทีวีฝ่ายขาย & เทเลเซลส์ (TV)', href: '/tv-views/sales' },
   { icon: Megaphone, label: 'กระดานการตลาด (Marketing Board)', href: '/marketing-board' },
   { icon: GitCommit, label: 'ท่อดีลของฉัน', href: '/pipeline' },
   { icon: Bell, label: 'Leads จาก Marketing', href: '/sales/leads' },
@@ -205,6 +215,7 @@ const logisticsNav = [
 
 const projectNav = [
   { icon: FolderOpen, label: 'โครงการของฉัน', href: '/projects' },
+  { icon: Zap, label: 'ขออนุญาตการไฟฟ้า (PEA)', href: '/projects/pea-permits' },
   { icon: ClipboardCheck, label: 'ล้างแผง & ตรวจเช็คระบบ (Inspection)', href: '/projects/solar-cleaning' },
   { icon: CalendarDays, label: 'ตารางงานช่าง (Technician Tasks)', href: '/technician/schedule' },
   { icon: MapPin, label: 'แบบสำรวจไซต์งาน', href: '/sales/surveys' },
@@ -234,6 +245,7 @@ const marketingManagerNav = [
 const projectAdminNav = [
   { icon: LayoutDashboard, label: 'ภาพรวมโครงการ', href: '/projects/dashboard' },
   { icon: FolderOpen, label: 'จัดการโครงการ', href: '/projects' },
+  { icon: Zap, label: 'ขออนุญาตการไฟฟ้า (PEA)', href: '/projects/pea-permits' },
   { icon: ClipboardCheck, label: 'ล้างแผง & ตรวจเช็คระบบ (Inspection)', href: '/projects/solar-cleaning' },
   { icon: MapPin, label: 'แบบสำรวจไซต์งาน', href: '/sales/surveys' },
   { icon: Kanban, label: 'กระดานงาน (Kanban)', href: '/marketing/kanban' },
@@ -291,6 +303,7 @@ const commonNav = [
   { icon: LifeBuoy, label: 'แจ้งปัญหาระบบ', href: '/support/tickets' },
   { icon: Building2, label: 'แจ้งซ่อมสถานที่ (Report Repair)', href: '/facility-repairs/new' },
   { icon: ClipboardCheck, label: 'ล้างแผง & ตรวจเช็คระบบ (Inspection)', href: '/projects/solar-cleaning' },
+  { icon: Zap, label: 'ขออนุญาตการไฟฟ้า (PEA)', href: '/projects/pea-permits' },
   { icon: Boxes, label: 'สต็อก & เบิกของพรีเมี่ยม', href: '/stock' },
   { icon: Package, label: 'เบิกของโครงการ / เบิกยืมอุปกรณ์', href: '/requisitions' }
 ];
@@ -343,7 +356,7 @@ export default function SidebarClient(props: SidebarProps) {
     }
   } else if (isManager) {
     nav = managerNav;
-  } else if (roleStr.includes('admin project') || roleStr.includes('project admin')) {
+  } else if (isProjectAdminUserRole(props.userRole)) {
     nav = projectAdminNav;
   } else if (isTechnician) {
     nav = canSignSolarCleaningAsServiceMgr(props.userRole)
@@ -417,6 +430,24 @@ export default function SidebarClient(props: SidebarProps) {
       icon: Boxes,
       label: 'สต็อก & เบิกของพรีเมี่ยม',
       href: '/stock',
+    });
+  }
+
+  // Guarantee that /projects/pea-permits is visible with role-appropriate label
+  const peaNavLabel = canViewAllPeaPermitsRole(props.userRole)
+    ? 'แดชบอร์ดขออนุญาตการไฟฟ้า (PEA)'
+    : 'ส่งข้อมูลขออนุญาตการไฟฟ้า (PEA)';
+  const existingPeaNavIdx = finalNav.findIndex(item => item.href === '/projects/pea-permits');
+  if (existingPeaNavIdx !== -1) {
+    finalNav[existingPeaNavIdx] = {
+      ...finalNav[existingPeaNavIdx],
+      label: peaNavLabel,
+    };
+  } else {
+    finalNav.push({
+      icon: Zap,
+      label: peaNavLabel,
+      href: '/projects/pea-permits',
     });
   }
 
@@ -547,6 +578,7 @@ function ResponsiveSidebar({
   const [pendingAccountingDeliveryCount, setPendingAccountingDeliveryCount] = useState(0);
   const [pendingProjectSurveyCount, setPendingProjectSurveyCount] = useState(0);
   const [pendingSolarCleaningCount, setPendingSolarCleaningCount] = useState(0);
+  const [pendingPeaPermitCount, setPendingPeaPermitCount] = useState(0);
   const [pendingLogisticsCount, setPendingLogisticsCount] = useState(0);
 
   const [selectedContext, setSelectedContext] = useState<string>('All (Default)');
@@ -769,10 +801,30 @@ function ResponsiveSidebar({
       ? setInterval(refreshProjectSurveyCount, 60000)
       : null;
 
+    const canTrackPeaAdmin = canReviewPeaPermitAsAdmin(userRole, false);
+    const refreshPeaPermitCount = () => {
+      if (!canTrackPeaAdmin) {
+        setPendingPeaPermitCount(0);
+        return;
+      }
+      getPendingPeaPermitAdminCountAction()
+        .then((cnt) => {
+          if (active) setPendingPeaPermitCount(cnt);
+        })
+        .catch(() => { });
+    };
+    refreshPeaPermitCount();
+    window.addEventListener('pea-permit-updated', refreshPeaPermitCount);
+    const peaInterval = canTrackPeaAdmin
+      ? setInterval(refreshPeaPermitCount, 60000)
+      : null;
+
     return () => {
       active = false;
       window.removeEventListener('site-survey-updated', handleSurveyUpdated);
+      window.removeEventListener('pea-permit-updated', refreshPeaPermitCount);
       if (surveyInterval) clearInterval(surveyInterval);
+      if (peaInterval) clearInterval(peaInterval);
     };
   }, [router, baseNav, userRole, userId]);
 
@@ -869,6 +921,9 @@ function ResponsiveSidebar({
     }
     if (href === '/projects/solar-cleaning' && pendingSolarCleaningCount > 0) {
       return { count: pendingSolarCleaningCount, color: 'bg-[#ff2301] text-white', pulse: true };
+    }
+    if (href === '/projects/pea-permits' && pendingPeaPermitCount > 0) {
+      return { count: pendingPeaPermitCount, color: 'bg-[#ff2301] text-white', pulse: true };
     }
     if (href === '/logistics' && pendingLogisticsCount > 0) {
       return { count: pendingLogisticsCount, color: 'bg-orange-600 text-white', pulse: true };
@@ -1535,6 +1590,11 @@ function ResponsiveSidebar({
                     {href === '/projects/solar-cleaning' && pendingSolarCleaningCount > 0 && (
                       <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-0.5 bg-[#ff2301] text-white text-[9px] font-black rounded-full flex items-center justify-center border-[1.5px] border-white shadow-sm z-10 animate-pulse">
                         {pendingSolarCleaningCount > 99 ? '99+' : pendingSolarCleaningCount}
+                      </span>
+                    )}
+                    {href === '/projects/pea-permits' && pendingPeaPermitCount > 0 && (
+                      <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-0.5 bg-[#ff2301] text-white text-[9px] font-black rounded-full flex items-center justify-center border-[1.5px] border-white shadow-sm z-10 animate-pulse">
+                        {pendingPeaPermitCount > 99 ? '99+' : pendingPeaPermitCount}
                       </span>
                     )}
                     {href === '/logistics' && pendingLogisticsCount > 0 && (

@@ -49,6 +49,7 @@ import {
   User,
   Info,
   Package,
+  Zap,
 } from "lucide-react";
 import {
   updateTaskStatus,
@@ -65,6 +66,7 @@ import DailyLogTab from "./DailyLogTab";
 import WeeklyReportTab from "./WeeklyReportTab";
 import EquipmentTab from "./EquipmentTab";
 import SolarChecklistTab from "../components/SolarChecklistTab";
+import PeaPermitTab from "../components/PeaPermitTab";
 import {
   calculateProjectProgress,
   resolveProjectAmounts,
@@ -80,6 +82,7 @@ interface ProjectDetailClientProps {
   searchKeywords?: string[];
   primarySearchKeyword?: string;
   initialTab?: string;
+  permitOnlyAccess?: boolean;
 }
 
 export default function ProjectDetailClient({
@@ -92,14 +95,17 @@ export default function ProjectDetailClient({
   searchKeywords = [],
   primarySearchKeyword = "",
   initialTab,
+  permitOnlyAccess = false,
 }: ProjectDetailClientProps) {
   const router = useRouter();
 
   // Navigation State
-  const validTabs = ["dashboard", "tasks", "team_equipment", "procurement", "reports", "checklist"] as const;
+  const validTabs = ["dashboard", "tasks", "team_equipment", "procurement", "reports", "checklist", "pea_permit"] as const;
   type ProjectTabKey = (typeof validTabs)[number];
   const initialActiveTab: ProjectTabKey = validTabs.includes(initialTab as ProjectTabKey)
     ? (initialTab as ProjectTabKey)
+    : permitOnlyAccess
+    ? "pea_permit"
     : "dashboard";
   const [activeTab, setActiveTab] = useState<ProjectTabKey>(initialActiveTab);
 
@@ -469,11 +475,11 @@ export default function ProjectDetailClient({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs border-b border-gray-100 pb-3.5">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-gray-400 font-semibold">
             <Link
-              href="/projects"
+              href={permitOnlyAccess ? "/projects/pea-permits" : "/projects"}
               className="hover:text-red-600 transition-colors inline-flex items-center gap-1.5 font-bold text-gray-700 bg-gray-50 hover:bg-red-50 px-2.5 py-1 rounded-lg border border-gray-200/80"
             >
               <ArrowLeft size={13} className="text-red-600" />
-              <span>ทะเบียนโครงการ</span>
+              <span>{permitOnlyAccess ? "แดชบอร์ดขออนุญาตการไฟฟ้า" : "ทะเบียนโครงการ"}</span>
             </Link>
             <ChevronRight size={13} className="text-gray-300" />
             <span className="font-mono font-black text-gray-900 bg-gray-100 px-2.5 py-1 rounded-md border border-gray-200">
@@ -700,6 +706,7 @@ export default function ProjectDetailClient({
       </div>
 
       {/* ── 2. Symmetrical 4-Card Hero Metrics Bar (Uniform Height & Footer Baseline) ── */}
+      {!permitOnlyAccess && (
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 items-stretch">
         {/* Metric 1: Profit / Loss */}
         <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-col justify-between gap-3 h-full">
@@ -832,20 +839,27 @@ export default function ProjectDetailClient({
           </div>
         </div>
       </div>
+      )}
 
-      {/* ── 3. Symmetrical Mobile-Ready Grid Tab Bar (Zero Horizontal Clipping) ── */}
+      {/* ── 3. Symmetrical Mobile-Ready Grid Tab Bar (Zero Horizontal Clipping & Zero Orphan Cells) ── */}
       <div
         className={`bg-gray-100/85 p-1.5 rounded-2xl border border-gray-200/80 grid gap-1.5 ${
-          isSolar
-            ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6"
-            : "grid-cols-2 sm:grid-cols-6 lg:grid-cols-5"
+          permitOnlyAccess
+            ? isSolar
+              ? "grid-cols-2"
+              : "grid-cols-1"
+            : isSolar
+            ? "grid-cols-2 sm:grid-cols-12 xl:grid-cols-7"
+            : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-6"
         }`}
       >
+        {!permitOnlyAccess && (
+        <>
         <button
           type="button"
           onClick={() => setActiveTab("dashboard")}
           className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] text-xs font-bold rounded-xl transition-all cursor-pointer ${
-            !isSolar ? "col-span-2 sm:col-span-3 lg:col-span-1" : ""
+            isSolar ? "sm:col-span-3 xl:col-span-1" : ""
           } ${
             activeTab === "dashboard"
               ? "bg-white text-[#ff2301] border border-red-200/80 shadow-xs"
@@ -860,7 +874,7 @@ export default function ProjectDetailClient({
           type="button"
           onClick={() => setActiveTab("tasks")}
           className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] text-xs font-bold rounded-xl transition-all cursor-pointer ${
-            !isSolar ? "sm:col-span-3 lg:col-span-1" : ""
+            isSolar ? "sm:col-span-3 xl:col-span-1" : ""
           } ${
             activeTab === "tasks"
               ? "bg-white text-[#ff2301] border border-red-200/80 shadow-xs"
@@ -882,7 +896,7 @@ export default function ProjectDetailClient({
           type="button"
           onClick={() => setActiveTab("team_equipment")}
           className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] text-xs font-bold rounded-xl transition-all cursor-pointer ${
-            !isSolar ? "sm:col-span-2 lg:col-span-1" : ""
+            isSolar ? "sm:col-span-3 xl:col-span-1" : ""
           } ${
             activeTab === "team_equipment"
               ? "bg-white text-[#ff2301] border border-red-200/80 shadow-xs"
@@ -904,7 +918,7 @@ export default function ProjectDetailClient({
           type="button"
           onClick={() => setActiveTab("procurement")}
           className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] text-xs font-bold rounded-xl transition-all cursor-pointer ${
-            !isSolar ? "sm:col-span-2 lg:col-span-1" : ""
+            isSolar ? "sm:col-span-3 xl:col-span-1" : ""
           } ${
             activeTab === "procurement"
               ? "bg-white text-[#ff2301] border border-red-200/80 shadow-xs"
@@ -926,7 +940,7 @@ export default function ProjectDetailClient({
           type="button"
           onClick={() => setActiveTab("reports")}
           className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] text-xs font-bold rounded-xl transition-all cursor-pointer ${
-            !isSolar ? "sm:col-span-2 lg:col-span-1" : ""
+            isSolar ? "sm:col-span-4 xl:col-span-1" : ""
           } ${
             activeTab === "reports"
               ? "bg-white text-[#ff2301] border border-red-200/80 shadow-xs"
@@ -936,12 +950,16 @@ export default function ProjectDetailClient({
           <ClipboardList size={15} className="shrink-0" />
           <span className="truncate">รายงานสนาม</span>
         </button>
+        </>
+        )}
 
         {isSolar && (
           <button
             type="button"
             onClick={() => setActiveTab("checklist")}
             className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] text-xs font-bold rounded-xl transition-all cursor-pointer ${
+              !permitOnlyAccess ? "sm:col-span-4 xl:col-span-1" : ""
+            } ${
               activeTab === "checklist"
                 ? "bg-white text-[#ff2301] border border-red-200/80 shadow-xs"
                 : "text-gray-600 hover:text-gray-900 hover:bg-white/60 border border-transparent"
@@ -951,6 +969,21 @@ export default function ProjectDetailClient({
             <span className="truncate">แบบฟอร์มโซลาร์</span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("pea_permit")}
+          className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] text-xs font-bold rounded-xl transition-all cursor-pointer ${
+            isSolar && !permitOnlyAccess ? "col-span-2 sm:col-span-4 xl:col-span-1" : ""
+          } ${
+            activeTab === "pea_permit"
+              ? "bg-white text-[#ff2301] border border-red-200/80 shadow-xs"
+              : "text-gray-600 hover:text-gray-900 hover:bg-white/60 border border-transparent"
+          }`}
+        >
+          <Zap size={15} className="shrink-0" />
+          <span className="truncate">ขออนุญาตการไฟฟ้า (PEA)</span>
+        </button>
       </div>
 
       {/* ── 4. TAB 1: ภาพรวมและข้อมูลสัญญา (Overview & Contract) ── */}
@@ -2462,6 +2495,11 @@ export default function ProjectDetailClient({
       {/* ── 9. TAB 6: แบบฟอร์มโซลาร์ (Solar Checklist) ── */}
       {activeTab === "checklist" && isSolar && (
         <SolarChecklistTab project={project} currentUser={currentUser} />
+      )}
+
+      {/* ── 10. TAB 7: ขออนุญาตการไฟฟ้า (PEA / MEA) ── */}
+      {activeTab === "pea_permit" && (
+        <PeaPermitTab project={project} currentUser={currentUser} />
       )}
 
       {/* ── MODAL: Complete Project Confirmation ── */}

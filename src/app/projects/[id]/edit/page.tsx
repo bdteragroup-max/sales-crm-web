@@ -4,6 +4,7 @@ import prisma from '@/app/lib/db'
 import { redirect } from "next/navigation";
 import Sidebar from '@/app/components/Sidebar';
 import EditProjectClient from "./EditProjectClient";
+import { enrichUsersWithNicknames } from '@/app/lib/userNicknames';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,7 +60,7 @@ export default async function EditProjectPage(props: { params?: Promise<any> | a
     )
   );
 
-  const users = await prisma.user.findMany({
+  const rawUsers = await prisma.user.findMany({
     where: {
       OR: [
         { isActive: true },
@@ -68,9 +69,23 @@ export default async function EditProjectPage(props: { params?: Promise<any> | a
           : []),
       ],
     },
-    select: { id: true, fullName: true, role: true, isActive: true },
+    select: {
+      id: true,
+      employeeId: true,
+      fullName: true,
+      role: true,
+      isActive: true,
+      employeeSale: {
+        select: {
+          nickname: true,
+          department: true,
+        },
+      },
+    },
     orderBy: { fullName: 'asc' },
   });
+
+  const users = await enrichUsersWithNicknames(rawUsers);
 
   // Get jobs that can be linked
   let jobs = await prisma.job.findMany({

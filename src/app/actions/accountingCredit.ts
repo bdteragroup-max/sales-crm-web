@@ -5,6 +5,13 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { decrypt } from "@/app/lib/session";
 import { getTaskOverdueDays, isScheduleTaskSettled } from "@/app/lib/accounting-schedule";
+import {
+  evaluateCreditEnforcement,
+  type CreditControlStage,
+  type CreditEnforcementEvaluation,
+  type CustomerCreditCheckSnapshot,
+  type CustomerCreditStatusCode,
+} from "@/app/lib/creditEnforcement";
 
 export interface CustomerCreditSettingDTO {
   id: string;
@@ -522,4 +529,313 @@ export async function searchCustomerAutocomplete(query: string) {
   }
 
   return Array.from(resultList.values());
+}
+
+function normalizeCompanyCompareKey(raw?: string | null): string {
+  const s = (raw || "").trim().toLowerCase();
+  if (!s) return "";
+  return s
+    .replace(/^บริษัท\s+/i, "")
+    .replace(/^บจก\.?\s*/i, "")
+    .replace(/^บมจ\.?\s*/i, "")
+    .replace(/\s*จำกัด\s*(\(มหาชน\))?$/i, "")
+    .replace(/\s+/g, "");
+}
+
+export async function checkCustomerCreditStatus(input: {
+  customerName?: string | null;
+  companyId?: string | null;
+  taxId?: string | null;
+  excludeQuotationId?: string | null;
+  excludeJobId?: string | null;
+}): Promise<CustomerCreditCheckSnapshot | null> {
+  let cleanName = (input.customerName || "").trim();
+  let cleanTaxId = (input.taxId || "").replace(/[^0-9]/g, "");
+  const cleanCompanyId = (input.companyId || "").trim() || null;
+
+  // Hydrate missing name/taxId from Company if companyId is supplied
+  if (cleanCompanyId && (!cleanName || cleanTaxId.length < 10)) {
+    const comp = await prisma.company
+      .findUnique({
+        where: { id: cleanCompanyId },
+        select: { companyName: true, taxId: true },
+      })
+      .catch(() => null);
+    if (comp) {
+      if (!cleanName && comp.companyName) cleanName = comp.companyName.trim();
+      if (cleanTaxId.length < 10 && comp.taxId) {
+        cleanTaxId = comp.taxId.replace(/[^0-9]/g, "");
+      }
+    }
+  }
+
+  if (!cleanName && cleanTaxId.length < 10 && !cleanCompanyId) {
+    return null;
+  }
+
+  // 1. Load configured credit setting rows
+  let allSettings: Array<{
+    id: string;
+    customerName: string;
+    taxId: string | null;
+    companyId: string | null;
+    creditLimit: number;
+    creditTermsDays: number;
+    creditStatus: string;
+    billingCycleRule: string | null;
+    notes: string | null;
+  }> = [];
+
+  try {
+    if ((prisma as any).customerCreditSetting?.findMany) {
+      allSettings = await (prisma as any).customerCreditSetting.findMany({
+        select: {
+          id: true,
+          customerName: true,
+          taxId: true,
+          companyId: true,
+          creditLimit: true,
+          creditTermsDays: true,
+          creditStatus: true,
+          billingCycleRule: true,
+          notes: true,
+        },
+      });
+    } else {
+      allSettings =
+        (await prisma.$queryRawUnsafe<typeof allSettings>(`
+          SELECT
+            id,
+            customer_name as "customerName",
+            tax_id as "taxId",
+            company_id as "companyId",
+            credit_limit as "creditLimit",
+            credit_terms_days as "creditTermsDays",
+            credit_status as "creditStatus",
+            billing_cycle_rule as "billingCycleRule",
+            notes
+          FROM customer_credit_settings
+        `)) || [];
+    }
+  } catch (err) {
+    console.error("[checkCustomerCreditStatus] Failed to read credit settings:", err);
+  }
+
+  const lowerName = cleanName.toLowerCase();
+  const normKey = normalizeCompanyCompareKey(cleanName);
+
+  const matchedSetting =
+    // Priority 1: exact companyId match
+    (cleanCompanyId
+      ? allSettings.find((s) => s.companyId && s.companyId === cleanCompanyId)
+      : undefined) ||
+    // Priority 2: exact case-insensitive customerName match
+    (lowerName
+      ? allSettings.find((s) => (s.customerName || "").trim().toLowerCase() === lowerName)
+      : undefined) ||
+    // Priority 3: 10-13 digit taxId match
+    (cleanTaxId.length >= 10
+      ? allSettings.find(
+          (s) => (s.taxId || "").replace(/[^0-9]/g, "") === cleanTaxId
+        )
+      : undefined) ||
+    // Priority 4: normalized legal-prefix-stripped company name match
+    (normKey.length >= 3
+      ? allSettings.find(
+          (s) => normalizeCompanyCompareKey(s.customerName) === normKey
+        )
+      : undefined);
+
+  const resolvedCustomerName =
+    matchedSetting?.customerName?.trim() || cleanName || "ลูกค้า";
+  const resolvedTaxId = matchedSetting?.taxId || cleanTaxId || "";
+  const candidateNames = Array.from(
+    new Set(
+      [cleanName, matchedSetting?.customerName?.trim() || ""]
+        .map((n) => n.trim())
+        .filter(Boolean)
+    )
+  );
+
+  // 2. Compute live current exposure for this customer (excluding current deal being edited)
+  const jobOrFilters: any[] = candidateNames.map((n) => ({
+    customerName: { equals: n, mode: "insensitive" },
+  }));
+  if (cleanCompanyId) {
+    jobOrFilters.push({ quotation: { companyId: cleanCompanyId } });
+  }
+  if (cleanTaxId.length >= 10) {
+    jobOrFilters.push({ quotation: { company: { taxId: cleanTaxId } } });
+  }
+
+  let currentExposure = 0;
+  let maxOverdueDays = 0;
+  const seenJobIds = new Set<string>();
+
+  if (jobOrFilters.length > 0) {
+    const jobAndFilters: any[] = [{ OR: jobOrFilters }];
+    if (input.excludeJobId) {
+      jobAndFilters.push({ id: { not: input.excludeJobId } });
+    }
+    if (input.excludeQuotationId) {
+      jobAndFilters.push({
+        OR: [
+          { quotationId: null },
+          { quotationId: { not: input.excludeQuotationId } },
+        ],
+      });
+    }
+
+    const tasks = await prisma.paymentTask.findMany({
+      where: {
+        status: { not: "ตรวจสอบและบันทึกแล้ว" },
+        job: {
+          AND: jobAndFilters,
+        },
+      },
+      include: {
+        job: {
+          select: {
+            id: true,
+            quotationId: true,
+            quotation: {
+              select: {
+                actualClosingAmount: true,
+                totalAmountBeforeVat: true,
+              },
+            },
+            project: {
+              select: {
+                projectValue: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const now = new Date();
+    for (const pt of tasks) {
+      if (!pt.job || isScheduleTaskSettled(pt)) continue;
+      if (input.excludeJobId && pt.job.id === input.excludeJobId) continue;
+      if (input.excludeQuotationId && pt.job.quotationId === input.excludeQuotationId) continue;
+
+      const amount =
+        Number(pt.installmentAmount) ||
+        Number(pt.job.project?.projectValue) ||
+        Number(pt.job.quotation?.actualClosingAmount) ||
+        Number(pt.job.quotation?.totalAmountBeforeVat) ||
+        0;
+      const paid = Number(pt.paidAmount) || 0;
+      const outstanding = Math.max(0, amount - paid);
+
+      currentExposure += outstanding;
+      if (outstanding > 0) {
+        seenJobIds.add(pt.job.id);
+      }
+
+      const diffDays = getTaskOverdueDays(pt, now);
+      if (diffDays > maxOverdueDays) maxOverdueDays = diffDays;
+    }
+  }
+
+  if (!matchedSetting) {
+    return {
+      foundCustomerName: resolvedCustomerName,
+      taxId: resolvedTaxId,
+      isConfigured: false,
+      creditStatus: "PENDING_SETUP",
+      creditLimit: 0,
+      creditTermsDays: 30,
+      currentExposure,
+      remainingLimit: -currentExposure,
+      utilizationPercent: currentExposure > 0 ? 100 : 0,
+      maxOverdueDays,
+      activeJobCount: seenJobIds.size,
+      billingCycleRule: null,
+      notes: null,
+    };
+  }
+
+  const creditLimit = Number(matchedSetting.creditLimit) || 0;
+  const remainingLimit = creditLimit - currentExposure;
+  const utilizationPercent =
+    creditLimit > 0
+      ? Number(((currentExposure / creditLimit) * 100).toFixed(1))
+      : currentExposure > 0
+      ? 100
+      : 0;
+
+  return {
+    foundCustomerName: resolvedCustomerName,
+    taxId: resolvedTaxId,
+    isConfigured: true,
+    creditStatus: (matchedSetting.creditStatus || "ACTIVE") as CustomerCreditStatusCode,
+    creditLimit,
+    creditTermsDays: Number(matchedSetting.creditTermsDays) || 30,
+    currentExposure,
+    remainingLimit,
+    utilizationPercent,
+    maxOverdueDays,
+    activeJobCount: seenJobIds.size,
+    billingCycleRule: matchedSetting.billingCycleRule || null,
+    notes: matchedSetting.notes || null,
+  };
+}
+
+export async function verifyCustomerCreditForTransaction(params: {
+  customerName?: string | null;
+  companyId?: string | null;
+  taxId?: string | null;
+  stage: CreditControlStage;
+  dealAmount?: number | null;
+  paymentMethod?: string | null;
+  excludeQuotationId?: string | null;
+  excludeJobId?: string | null;
+}): Promise<{
+  allowed: boolean;
+  error?: string;
+  warning?: string;
+  evaluation: CreditEnforcementEvaluation | null;
+  snapshot: CustomerCreditCheckSnapshot | null;
+}> {
+  const snapshot = await checkCustomerCreditStatus({
+    customerName: params.customerName,
+    companyId: params.companyId,
+    taxId: params.taxId,
+    excludeQuotationId: params.excludeQuotationId,
+    excludeJobId: params.excludeJobId,
+  });
+
+  const evaluation = evaluateCreditEnforcement({
+    snapshot,
+    stage: params.stage,
+    dealAmount: params.dealAmount,
+    paymentMethod: params.paymentMethod,
+  });
+
+  if (!evaluation) {
+    return { allowed: true, evaluation: null, snapshot: null };
+  }
+
+  if (!evaluation.allowed) {
+    return {
+      allowed: false,
+      error: `${evaluation.headline} — ${evaluation.message}`,
+      evaluation,
+      snapshot,
+    };
+  }
+
+  const warning =
+    evaluation.level === "danger_warning" || evaluation.level === "caution_warning"
+      ? `${evaluation.headline} (${evaluation.message})`
+      : undefined;
+
+  return {
+    allowed: true,
+    warning,
+    evaluation,
+    snapshot,
+  };
 }

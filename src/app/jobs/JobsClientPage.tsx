@@ -38,6 +38,8 @@ import {
 import * as XLSX from "xlsx";
 import Swal from "sweetalert2";
 import { updateJob, deleteJob, UpdateJobPayload, createStandaloneJob } from "./actions";
+import CustomerCreditBanner from "@/app/components/CustomerCreditBanner";
+import type { CreditEnforcementEvaluation } from "@/app/lib/creditEnforcement";
 import { hasAccountingInvoiceOrPayment } from "@/app/lib/accounting-schedule";
 import { JOB_TYPES } from "@/constants/job-types";
 import { useRouter } from "next/navigation";
@@ -1849,6 +1851,8 @@ export default function JobsClientPage({
     const [customerName, setCustomerName] = useState("");
     const [item, setItem] = useState("");
     const [companyCode, setCompanyCode] = useState("TP");
+    const [paymentMethod, setPaymentMethod] = useState<"เครดิต" | "เงินสด">("เครดิต");
+    const [creditEval, setCreditEval] = useState<CreditEnforcementEvaluation | null>(null);
     const submitLockRef = useRef(false);
 
     async function handleCreate(e: React.FormEvent) {
@@ -1862,6 +1866,14 @@ export default function JobsClientPage({
         });
         return;
       }
+      if (creditEval?.blocked) {
+        Swal.fire({
+          icon: "error",
+          title: creditEval.headline,
+          text: creditEval.message,
+        });
+        return;
+      }
       submitLockRef.current = true;
       setQuickRepairLoading(true);
       try {
@@ -1870,6 +1882,7 @@ export default function JobsClientPage({
           item,
           companyCode,
           jobType: "งานซ่อม",
+          paymentMethod,
         });
         setJobs((prev) => [newJob as any, ...prev]);
         setShowQuickRepair(false);
@@ -1877,8 +1890,8 @@ export default function JobsClientPage({
       } catch (err) {
         Swal.fire({
           icon: "error",
-          title: "เกิดข้อผิดพลาด",
-          text: "ไม่สามารถสร้างใบรับซ่อมได้",
+          title: "ไม่สามารถสร้างใบรับซ่อมได้",
+          text: (err as Error)?.message || "เกิดข้อผิดพลาดในการสร้างใบรับซ่อม",
         });
       } finally {
         submitLockRef.current = false;
@@ -1903,7 +1916,7 @@ export default function JobsClientPage({
               <X size={18} />
             </button>
           </div>
-          <form onSubmit={handleCreate} className="p-6 space-y-4 text-xs">
+          <form onSubmit={handleCreate} className="p-6 space-y-4 text-xs max-h-[80vh] overflow-y-auto">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 ชื่อลูกค้า / บริษัท
@@ -1918,6 +1931,39 @@ export default function JobsClientPage({
                 className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 transition-all"
               />
             </div>
+
+            <CustomerCreditBanner
+              customerName={customerName}
+              stage="JOB_OPEN"
+              dealAmount={0}
+              paymentMethod={paymentMethod}
+              compact
+              onEvaluationChange={(ev) => setCreditEval(ev)}
+              onSwitchToCash={() => setPaymentMethod("เงินสด")}
+            />
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                วิธีชำระเงิน
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(["เครดิต", "เงินสด"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPaymentMethod(m)}
+                    className={`py-2 rounded-xl border font-bold text-xs transition ${
+                      paymentMethod === m
+                        ? "bg-rose-600 text-white border-rose-600 shadow-2xs"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 รายการ / สินค้าที่จะซ่อม
@@ -1947,7 +1993,7 @@ export default function JobsClientPage({
             </div>
             <div className="pt-2">
               <button
-                disabled={quickRepairLoading}
+                disabled={quickRepairLoading || Boolean(creditEval?.blocked)}
                 type="submit"
                 className="w-full bg-rose-600 hover:bg-rose-700 text-white py-2.5 rounded-xl font-bold text-xs transition-all shadow-md shadow-rose-200 flex items-center justify-center gap-2 disabled:opacity-50"
               >
@@ -1974,6 +2020,8 @@ export default function JobsClientPage({
     const [customerName, setCustomerName] = useState("");
     const [item, setItem] = useState("");
     const [companyCode, setCompanyCode] = useState("TP");
+    const [paymentMethod, setPaymentMethod] = useState<"เครดิต" | "เงินสด">("เครดิต");
+    const [creditEval, setCreditEval] = useState<CreditEnforcementEvaluation | null>(null);
     const submitLockRef = useRef(false);
 
     async function handleCreate(e: React.FormEvent) {
@@ -1987,6 +2035,14 @@ export default function JobsClientPage({
         });
         return;
       }
+      if (creditEval?.blocked) {
+        Swal.fire({
+          icon: "error",
+          title: creditEval.headline,
+          text: creditEval.message,
+        });
+        return;
+      }
       submitLockRef.current = true;
       setQuickProjectLoading(true);
       try {
@@ -1995,6 +2051,7 @@ export default function JobsClientPage({
           item,
           companyCode,
           jobType: "งานโปรเจค",
+          paymentMethod,
         });
         setJobs((prev) => [newJob as any, ...prev]);
         setShowQuickProject(false);
@@ -2002,8 +2059,8 @@ export default function JobsClientPage({
       } catch (err) {
         Swal.fire({
           icon: "error",
-          title: "เกิดข้อผิดพลาด",
-          text: "ไม่สามารถสร้างโปรเจคได้",
+          title: "ไม่สามารถสร้างโปรเจคได้",
+          text: (err as Error)?.message || "เกิดข้อผิดพลาดในการสร้างโปรเจค",
         });
       } finally {
         submitLockRef.current = false;
@@ -2028,7 +2085,7 @@ export default function JobsClientPage({
               <X size={18} />
             </button>
           </div>
-          <form onSubmit={handleCreate} className="p-6 space-y-4 text-xs">
+          <form onSubmit={handleCreate} className="p-6 space-y-4 text-xs max-h-[80vh] overflow-y-auto">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 ชื่อลูกค้า / ชื่อโปรเจค
@@ -2043,6 +2100,39 @@ export default function JobsClientPage({
                 className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
               />
             </div>
+
+            <CustomerCreditBanner
+              customerName={customerName}
+              stage="JOB_OPEN"
+              dealAmount={0}
+              paymentMethod={paymentMethod}
+              compact
+              onEvaluationChange={(ev) => setCreditEval(ev)}
+              onSwitchToCash={() => setPaymentMethod("เงินสด")}
+            />
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                วิธีชำระเงิน
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(["เครดิต", "เงินสด"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPaymentMethod(m)}
+                    className={`py-2 rounded-xl border font-bold text-xs transition ${
+                      paymentMethod === m
+                        ? "bg-blue-600 text-white border-blue-600 shadow-2xs"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 รายละเอียดงาน
@@ -2072,7 +2162,7 @@ export default function JobsClientPage({
             </div>
             <div className="pt-2">
               <button
-                disabled={quickProjectLoading}
+                disabled={quickProjectLoading || Boolean(creditEval?.blocked)}
                 type="submit"
                 className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-xl font-bold text-xs transition-all shadow-md shadow-blue-200 flex items-center justify-center gap-2 disabled:opacity-50"
               >

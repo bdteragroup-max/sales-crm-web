@@ -1,5 +1,9 @@
 import React from 'react';
 import prisma from '@/app/lib/db';
+import {
+  ensureDefaultCompanyMonthlyTargets,
+  resolveCompanyMonthlyTargetFromRows,
+} from '@/app/lib/companyTargets';
 import PipelineDashboardClient from './PipelineDashboardClient';
 
 export const dynamic = 'force-dynamic';
@@ -53,26 +57,32 @@ export default async function PipelineDashboard(props: {searchParams: Promise<{[
   });
   const activeUserIds = activeSalesUsers.map(u => u.id);
 
-  const repTargets = await prisma.monthlyTarget.findMany({
-    where: {
-      year,
-      month: { in: targetMonths },
-      userId: { in: activeUserIds }
-    },
-    select: { amount: true }
-  });
-  let target = repTargets.reduce((sum, t) => sum + (t.amount || 0), 0);
-  if (target === 0) {
-    const teamTargets = await prisma.monthlyTarget.findMany({
+  await ensureDefaultCompanyMonthlyTargets(year);
+
+  const [repTargets, teamTargets] = await Promise.all([
+    prisma.monthlyTarget.findMany({
       where: {
         year,
         month: { in: targetMonths },
-        userId: null
+        userId: { in: activeUserIds },
       },
-      select: { amount: true }
-    });
-    target = teamTargets.reduce((sum, t) => sum + (t.amount || 0), 0);
-  }
+      select: { amount: true },
+    }),
+    prisma.monthlyTarget.findMany({
+      where: {
+        year,
+        month: { in: targetMonths },
+        userId: null,
+      },
+      select: { month: true, year: true, amount: true, userId: true },
+    }),
+  ]);
+  const repTargetSum = repTargets.reduce((sum, t) => sum + (t.amount || 0), 0);
+  const companyPeriodTarget = targetMonths.reduce(
+    (sum, m) => sum + resolveCompanyMonthlyTargetFromRows(teamTargets, m, year),
+    0
+  );
+  const target = Math.max(companyPeriodTarget, repTargetSum);
 
   // 2. Fetch Sales Closed in the period (All Won quotes: เปิดบิลแล้ว or PO...)
   // Uses createdAt to match /executive/kpi

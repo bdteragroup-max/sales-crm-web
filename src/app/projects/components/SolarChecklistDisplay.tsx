@@ -513,7 +513,7 @@ export default function SolarChecklistDisplay({ project, onEdit }: Props) {
           </div>
         </section>
 
-        {/* ── 5. Post-Install Photos (8 items -> 4x2 Symmetrical Grid) ── */}
+        {/* ── 5. Post-Install Photos (9 items -> 3x3 Symmetrical Grid on Desktop, 2x4+1 Full Span on Tablet) ── */}
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2.5">
             <h4 className="font-black text-sm text-gray-900 flex items-center gap-2">
@@ -525,17 +525,33 @@ export default function SolarChecklistDisplay({ project, onEdit }: Props) {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 items-stretch">
-            {POST_INSTALL_PHOTOS.map((item, idx) => (
-              <ChecklistPhotoCard
-                key={item.key}
-                indexNo={idx + 1}
-                item={item}
-                checked={Boolean(progress.post[item.key])}
-                images={progress.images[item.key] || []}
-                onPreviewImage={openLightbox}
-              />
-            ))}
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 ${
+              POST_INSTALL_PHOTOS.length % 3 === 0 ? 'lg:grid-cols-3' : 'xl:grid-cols-4'
+            } gap-3.5 items-stretch`}
+          >
+            {POST_INSTALL_PHOTOS.map((item, idx) => {
+              const isOddLastOnTwoCol =
+                POST_INSTALL_PHOTOS.length % 2 === 1 &&
+                idx === POST_INSTALL_PHOTOS.length - 1;
+              return (
+                <ChecklistPhotoCard
+                  key={item.key}
+                  indexNo={idx + 1}
+                  item={item}
+                  checked={Boolean(progress.post[item.key])}
+                  images={progress.images[item.key] || []}
+                  extraSpanClass={
+                    isOddLastOnTwoCol
+                      ? POST_INSTALL_PHOTOS.length % 3 === 0
+                        ? 'sm:col-span-2 lg:col-span-1'
+                        : 'sm:col-span-2 xl:col-span-1'
+                      : ''
+                  }
+                  onPreviewImage={openLightbox}
+                />
+              );
+            })}
           </div>
         </section>
 

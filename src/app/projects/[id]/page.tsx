@@ -70,8 +70,8 @@ export default async function ProjectDetailPage(props: {
     user.role === 'Admin' ||
     roleLower.includes('admin');
   const isMember = project.members.some(m => m.userId === user.id) || project.managerId === user.id;
-
-  if (!isManager && !isMember) redirect('/projects')
+  const hasFullProjectAccess = isManager || isMember;
+  const permitOnlyAccess = !hasFullProjectAccess;
 
   const users = await prisma.user.findMany({
     where: { isActive: true },
@@ -187,35 +187,39 @@ function extractSearchKeywords(project: {
 
   const { keywords: searchTerms, primaryKeyword } = extractSearchKeywords(project);
 
-  const pos = await prisma.purchaseOrder.findMany({
-    where: {
-      OR: searchTerms.flatMap((term) => [
-        { jobName: { contains: term, mode: "insensitive" } },
-        { purchaseRequest: { projectName: { contains: term, mode: "insensitive" } } },
-        { purchaseRequest: { note: { contains: term, mode: "insensitive" } } },
-      ]),
-    },
-    include: {
-      purchaseRequest: true,
-    },
-    orderBy: [
-      { recordedAt: "desc" },
-      { createdAt: "desc" },
-    ],
-  });
+  const pos = hasFullProjectAccess
+    ? await prisma.purchaseOrder.findMany({
+        where: {
+          OR: searchTerms.flatMap((term) => [
+            { jobName: { contains: term, mode: "insensitive" } },
+            { purchaseRequest: { projectName: { contains: term, mode: "insensitive" } } },
+            { purchaseRequest: { note: { contains: term, mode: "insensitive" } } },
+          ]),
+        },
+        include: {
+          purchaseRequest: true,
+        },
+        orderBy: [
+          { recordedAt: "desc" },
+          { createdAt: "desc" },
+        ],
+      })
+    : [];
 
-  const prs = await prisma.purchaseRequest.findMany({
-    where: {
-      OR: searchTerms.flatMap((term) => [
-        { projectName: { contains: term, mode: "insensitive" } },
-        { note: { contains: term, mode: "insensitive" } },
-      ]),
-    },
-    include: {
-      purchaseOrders: true,
-    },
-    orderBy: { createdAt: "desc" },
-  });
+  const prs = hasFullProjectAccess
+    ? await prisma.purchaseRequest.findMany({
+        where: {
+          OR: searchTerms.flatMap((term) => [
+            { projectName: { contains: term, mode: "insensitive" } },
+            { note: { contains: term, mode: "insensitive" } },
+          ]),
+        },
+        include: {
+          purchaseOrders: true,
+        },
+        orderBy: { createdAt: "desc" },
+      })
+    : [];
 
   const serializedProject = JSON.parse(JSON.stringify(project));
   const serializedUser = JSON.parse(JSON.stringify(user));
@@ -225,7 +229,7 @@ function extractSearchKeywords(project: {
 
   return (
     <div className="flex h-screen bg-gray-50 overflow-hidden">
-      <Sidebar activeRoute="/projects" userFullName={user.fullName} userId={user.employeeId} userRole={user.role} />
+      <Sidebar activeRoute={permitOnlyAccess ? "/projects/pea-permits" : "/projects"} userFullName={user.fullName} userId={user.employeeId} userRole={user.role} />
       <main className="flex-1 overflow-hidden relative flex flex-col h-full bg-gray-50/50 pt-16 md:pt-0">
         <div className="flex-1 overflow-y-auto custom-scrollbar">
           <ProjectDetailClient 
@@ -237,7 +241,8 @@ function extractSearchKeywords(project: {
             prs={serializedPrs}
             searchKeywords={searchTerms}
             primarySearchKeyword={primaryKeyword}
-            initialTab={resolvedSearchParams?.tab}
+            initialTab={permitOnlyAccess ? (resolvedSearchParams?.tab === "checklist" ? "checklist" : "pea_permit") : resolvedSearchParams?.tab}
+            permitOnlyAccess={permitOnlyAccess}
           />
         </div>
       </main>
