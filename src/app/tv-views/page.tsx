@@ -16,9 +16,13 @@ import {
   Wrench,
 } from 'lucide-react';
 import prisma from '@/app/lib/db';
+import { teraDb } from '@/app/lib/teraDb';
 import { getUser } from '@/app/lib/dal';
 import { isReadOnlyExecutive, isSuperUser } from '@/app/lib/roleHelper';
 import { canAccessSalesTvBoard } from '@/app/lib/tvSalesTypes';
+import { canAccessProjectsTvBoard } from '@/app/lib/tvProjectsTypes';
+import { canAccessSupplyChainTvBoard } from '@/app/lib/tvSupplyChainTypes';
+import { canAccessProductionTechTvBoard } from '@/app/lib/tvProductionTypes';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,12 +38,35 @@ export default async function TvViewsHubPage() {
 
   const dbUser = await prisma.user.findUnique({
     where: { id: sessionUser.id },
-    include: { employeeSale: true },
+    include: {
+      employeeSale: true,
+      managedProjects: { select: { id: true }, take: 1 },
+      projectMembers: { select: { id: true }, take: 1 },
+    },
   });
 
+  const hrCurrent = dbUser?.employeeId
+    ? await teraDb.employees
+        .findUnique({
+          where: { emp_id: dbUser.employeeId },
+          select: {
+            departments: { select: { name: true } },
+            job_positions: { select: { title: true } },
+          },
+        })
+        .catch(() => null)
+    : null;
+
   const role = dbUser?.role || sessionUser.role || '';
-  const dept = dbUser?.employeeSale?.department || null;
+  const dept = dbUser?.employeeSale?.department || hrCurrent?.departments?.name || null;
+  const pos = dbUser?.employeeSale?.position || hrCurrent?.job_positions?.title || null;
   const canOpenSalesTv = canAccessSalesTvBoard(role, dept);
+  const canOpenProjectsTv =
+    canAccessProjectsTvBoard(role, dept, pos) ||
+    (dbUser?.managedProjects.length ?? 0) > 0 ||
+    (dbUser?.projectMembers.length ?? 0) > 0;
+  const canOpenSupplyChainTv = canAccessSupplyChainTvBoard(role, dept, pos);
+  const canOpenProductionTechTv = canAccessProductionTechTvBoard(role, dept, pos);
   const isExecOrSuper = isSuperUser(role) || isReadOnlyExecutive(role);
 
   const boards = [
@@ -52,6 +79,36 @@ export default async function TvViewsHubPage() {
       icon: TrendingUp,
       live: true,
       allowed: canOpenSalesTv,
+    },
+    {
+      slug: 'projects',
+      title: 'บอร์ดโปรเจค & วิศวกรรมโซลาร์',
+      subtitle: 'ความคืบหน้าโครงการเฉลี่ย • 5 ขั้นตอนติดตั้ง • กำหนดส่งมอบ & งวดงาน • ขออนุญาตขนานไฟ PEA/MEA • ภาระงานทีม & ไซต์งาน',
+      rolesLabel: 'แอดมินโปรเจค, Project Manager, วิศวกรโครงการ, ผจก.ขายและการตลาด',
+      href: '/tv-views/projects',
+      icon: FolderKanban,
+      live: true,
+      allowed: canOpenProjectsTv,
+    },
+    {
+      slug: 'supply-chain',
+      title: 'บอร์ดคลังสินค้า • จัดซื้อ & ขนส่ง',
+      subtitle: 'ขอซื้อ PR & สั่งซื้อ PO รอรับเข้า • คิวใบเบิกวัสดุสโตร์ & รับคืนของ • ตารางเที่ยวรถขนส่ง & ผลงานทีม',
+      rolesLabel: 'Store / คลังสินค้า, จัดซื้อ, ขนส่ง / จัดส่ง, ผจก.คลัง•จัดซื้อ•ขนส่ง',
+      href: '/tv-views/supply-chain',
+      icon: Truck,
+      live: true,
+      allowed: canOpenSupplyChainTv,
+    },
+    {
+      slug: 'production',
+      title: 'บอร์ดฝ่ายผลิต • QC/FAT & ช่างเทคนิค',
+      subtitle: 'คิวสั่งผลิตตู้ควบคุม • ตรวจคุณภาพ QC & ทดสอบ FAT • ใบรับซ่อม RO / เคลม / Service Desk • ตารางงานช่าง & ผลงานทีม',
+      rolesLabel: 'ฝ่ายผลิต, ช่างประกอบตู้, ช่างเทคนิค, ศูนย์บริการซ่อม, ผู้จัดการฝ่ายบริการ',
+      href: '/tv-views/production',
+      icon: Cpu,
+      live: true,
+      allowed: canOpenProductionTechTv,
     },
     {
       slug: 'executive',
@@ -70,56 +127,6 @@ export default async function TvViewsHubPage() {
       rolesLabel: 'การตลาด, BD, ผจก.การตลาด, ผจก.ขายและการตลาด',
       href: '/tv-views/marketing',
       icon: Megaphone,
-      live: false,
-      allowed: false,
-    },
-    {
-      slug: 'projects',
-      title: 'บอร์ดโปรเจค & วิศวกรรมโซลาร์',
-      subtitle: 'โครงการกำลังติดตั้ง กำหนดส่งมอบงวดงาน และสถานะขออนุญาตการไฟฟ้า PEA/MEA',
-      rolesLabel: 'แอดมินโปรเจค, Project Manager, วิศวกรโครงการ',
-      href: '/tv-views/projects',
-      icon: FolderKanban,
-      live: false,
-      allowed: false,
-    },
-    {
-      slug: 'service',
-      title: 'บอร์ดช่างเทคนิค & ศูนย์บริการซ่อม',
-      subtitle: 'ตารางทีมช่างออกหน้างานวันนี้ คิวใบแจ้งซ่อม Service Desk งานซ่อม RO และ SLA',
-      rolesLabel: 'ช่างเทคนิค, Service, ผู้จัดการฝ่ายบริการ',
-      href: '/tv-views/service',
-      icon: Wrench,
-      live: false,
-      allowed: false,
-    },
-    {
-      slug: 'production',
-      title: 'บอร์ดฝ่ายผลิต (Production)',
-      subtitle: 'คิวใบสั่งผลิต/ประกอบตู้ สถานะ QC/FAT และงานเร่งด่วนประจำวัน',
-      rolesLabel: 'Production, หัวหน้าฝ่ายผลิต',
-      href: '/tv-views/production',
-      icon: Cpu,
-      live: false,
-      allowed: false,
-    },
-    {
-      slug: 'warehouse',
-      title: 'บอร์ดคลังสินค้า & จัดซื้อ',
-      subtitle: 'คิวใบเบิกของหน้างาน ใบขอซื้อ PR รอดำเนินการ และแจ้งเตือนสต็อกต่ำกว่าเกณฑ์',
-      rolesLabel: 'Store / คลังสินค้า, จัดซื้อ',
-      href: '/tv-views/warehouse',
-      icon: Boxes,
-      live: false,
-      allowed: false,
-    },
-    {
-      slug: 'logistics',
-      title: 'บอร์ดขนส่ง & จัดส่ง',
-      subtitle: 'ตารางเที่ยวรถจัดส่งวันนี้ สถานะการวิ่งงาน และคิวจัดส่งคืนเครื่องซ่อม',
-      rolesLabel: 'ขนส่ง / จัดส่ง, ผู้จัดการขนส่ง',
-      href: '/tv-views/logistics',
-      icon: Truck,
       live: false,
       allowed: false,
     },

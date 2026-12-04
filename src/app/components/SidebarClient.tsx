@@ -48,6 +48,9 @@ const executiveNav = [
   // ── 1. Executive Suite ──
   { icon: LayoutDashboard, label: 'Executive KPI (สรุปภาพรวมผู้บริหาร)', href: '/executive/kpi' },
   { icon: Tv, label: 'บอร์ดทีวีฝ่ายขาย & เทเลเซลส์ (TV)', href: '/tv-views/sales' },
+  { icon: Tv, label: 'บอร์ดทีวีโปรเจค & วิศวกรรม (TV)', href: '/tv-views/projects' },
+  { icon: Tv, label: 'บอร์ดทีวีคลัง • จัดซื้อ & ขนส่ง (TV)', href: '/tv-views/supply-chain' },
+  { icon: Tv, label: 'บอร์ดทีวีฝ่ายผลิต & ช่างเทคนิค (TV)', href: '/tv-views/production' },
   { icon: GitCommit, label: 'Pipeline Forecast (คาดการณ์ยอดขาย)', href: '/executive/pipeline' },
   { icon: Bell, label: 'SLA & Bottleneck Monitor (ติดตามคอขวด)', href: '/executive/sla' },
 
@@ -135,6 +138,7 @@ const repNav = [
 
 const serviceNav = [
   { icon: LayoutDashboard, label: 'ภาพรวมฝ่ายบริการ', href: '/service/dashboard' },
+  { icon: Tv, label: 'บอร์ดทีวีฝ่ายผลิต & ช่างเทคนิค (TV)', href: '/tv-views/production' },
   { icon: ShieldAlert, label: 'รายการแจ้งเคลม (Claims Intake)', href: '/service/claims' },
   { icon: PhoneCall, label: 'Service Desk', href: '/service/calls' },
   { icon: ClipboardCheck, label: 'ตรวจเช็ค & Fault Report (CR)', href: '/service/check-reports' },
@@ -159,6 +163,7 @@ const serviceMgrNav = [
 
 const technicianNav = [
   { icon: Wrench, label: 'งานผลิตของฉัน (Cabinet)', href: '/technician/production' },
+  { icon: Tv, label: 'บอร์ดทีวีฝ่ายผลิต & ช่างเทคนิค (TV)', href: '/tv-views/production' },
   { icon: PhoneCall, label: 'Service Desk (แจ้งปัญหาลูกค้า)', href: '/service/calls' },
   { icon: ShieldAlert, label: 'รายการแจ้งเคลม (Claims)', href: '/service/claims' },
   { icon: ClipboardCheck, label: 'ตรวจเช็ค & Fault Report (CR)', href: '/service/check-reports' },
@@ -175,6 +180,7 @@ const backofficeNav = [
 ];
 
 const purchasingNav = [
+  { icon: Tv, label: 'บอร์ดทีวีคลัง • จัดซื้อ & ขนส่ง (TV)', href: '/tv-views/supply-chain' },
   { icon: Briefcase, label: 'ระบบคิวงานแผนก', href: '/department' },
   { icon: LayoutDashboard, label: 'แดชบอร์ดจัดซื้อ', href: '/admin/procurement/dashboard' },
   { icon: FileText, label: 'รายการ PR', href: '/admin/procurement/pr' },
@@ -184,6 +190,7 @@ const purchasingNav = [
 
 const storeNav = [
   { icon: LayoutDashboard, label: 'แดชบอร์ดสโตร์', href: '/store/dashboard' },
+  { icon: Tv, label: 'บอร์ดทีวีคลัง • จัดซื้อ & ขนส่ง (TV)', href: '/tv-views/supply-chain' },
   { icon: Truck, label: 'ศูนย์จัดการขนส่ง & คิวรถ (Logistics)', href: '/logistics' },
   { icon: ShieldAlert, label: 'แจ้งเคลมสินค้า (Service Claim)', href: '/service/claims' },
   { icon: ShieldAlert, label: 'แจ้งสินค้าชำรุดเสียหาย (Damage Report)', href: '/damage-reports' },
@@ -195,6 +202,7 @@ const storeNav = [
 
 const storeAndPurchasingNav = [
   { icon: LayoutDashboard, label: 'แดชบอร์ดสโตร์', href: '/store/dashboard' },
+  { icon: Tv, label: 'บอร์ดทีวีคลัง • จัดซื้อ & ขนส่ง (TV)', href: '/tv-views/supply-chain' },
   { icon: Truck, label: 'ศูนย์จัดการขนส่ง & คิวรถ (Logistics)', href: '/logistics' },
   { icon: ShieldAlert, label: 'แจ้งเคลมสินค้า (Service Claim)', href: '/service/claims' },
   { icon: Briefcase, label: 'ระบบคิวงานแผนก', href: '/department' },
@@ -208,6 +216,7 @@ const storeAndPurchasingNav = [
 
 const logisticsNav = [
   { icon: Truck, label: 'ศูนย์ขนส่ง & ปิดทริป (Logistics)', href: '/logistics' },
+  { icon: Tv, label: 'บอร์ดทีวีคลัง • จัดซื้อ & ขนส่ง (TV)', href: '/tv-views/supply-chain' },
   { icon: Package, label: 'ใบเบิก/เซ็นรับขนส่ง (Store)', href: '/store/requisitions' },
   { icon: FileSignature, label: 'ใบส่งมอบงาน (Repair Deliveries)', href: '/repair-deliveries' },
   { icon: Briefcase, label: 'ระบบคิวงานแผนก', href: '/department' },
@@ -215,6 +224,7 @@ const logisticsNav = [
 
 const projectNav = [
   { icon: FolderOpen, label: 'โครงการของฉัน', href: '/projects' },
+  { icon: Tv, label: 'บอร์ดทีวีโปรเจค & วิศวกรรม (TV)', href: '/tv-views/projects' },
   { icon: Zap, label: 'ขออนุญาตการไฟฟ้า (PEA)', href: '/projects/pea-permits' },
   { icon: ClipboardCheck, label: 'ล้างแผง & ตรวจเช็คระบบ (Inspection)', href: '/projects/solar-cleaning' },
   { icon: CalendarDays, label: 'ตารางงานช่าง (Technician Tasks)', href: '/technician/schedule' },
@@ -244,6 +254,7 @@ const marketingManagerNav = [
 
 const projectAdminNav = [
   { icon: LayoutDashboard, label: 'ภาพรวมโครงการ', href: '/projects/dashboard' },
+  { icon: Tv, label: 'บอร์ดทีวีโปรเจค & วิศวกรรม (TV)', href: '/tv-views/projects' },
   { icon: FolderOpen, label: 'จัดการโครงการ', href: '/projects' },
   { icon: Zap, label: 'ขออนุญาตการไฟฟ้า (PEA)', href: '/projects/pea-permits' },
   { icon: ClipboardCheck, label: 'ล้างแผง & ตรวจเช็คระบบ (Inspection)', href: '/projects/solar-cleaning' },
@@ -253,6 +264,7 @@ const projectAdminNav = [
 
 const productionNav = [
   { icon: LayoutDashboard, label: 'Production Dashboard', href: '/production/dashboard' },
+  { icon: Tv, label: 'บอร์ดทีวีฝ่ายผลิต & ช่างเทคนิค (TV)', href: '/tv-views/production' },
   { icon: Package, label: 'สถานะคำสั่งผลิต', href: '/orders' },
   { icon: ShieldAlert, label: 'แจ้งเคลมสินค้า (QC Claim)', href: '/service/claims' },
   { icon: ClipboardList, label: 'ตรวจสอบคุณภาพ (QC)', href: '/production/qc' },
@@ -332,6 +344,7 @@ export default function SidebarClient(props: SidebarProps) {
     const headOfSalesOpsNav = [
       { icon: Briefcase, label: 'ติดตามงานทั้งหมด (Master Jobs)', href: '/jobs' },
       { icon: LayoutDashboard, label: 'ภาพรวมโครงการ (Projects Dashboard)', href: '/projects/dashboard' },
+      { icon: Tv, label: 'บอร์ดทีวีโปรเจค & วิศวกรรม (TV)', href: '/tv-views/projects' },
       { icon: FolderOpen, label: 'จัดการโครงการ (Projects)', href: '/projects' },
       { icon: Package, label: 'สถานะคำสั่งผลิต', href: '/orders' },
       { icon: ShieldCheck, label: 'ตั้งค่าเครดิตลูกค้า (Credit Settings)', href: '/accounting/credit-settings' },
