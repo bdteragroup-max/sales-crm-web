@@ -376,7 +376,10 @@ export default function PrintClientPage({ report, initialTab }: PrintClientPageP
                 <MotorFaultReportPaper report={report} lang={lang} />
               )}
               {isCabinet && (
-                <CrInspectionPaper report={report} />
+                <CrInspectionPaper
+                  report={report}
+                  hideSignatures={shouldShowInverterChecklist}
+                />
               )}
               {!isInverter && !isPump && !isMotor && !isCabinet && (
                 <FaultReportPaper report={report} lang={lang} />
@@ -421,7 +424,11 @@ export default function PrintClientPage({ report, initialTab }: PrintClientPageP
           <>
             {/* Page 1: แบบฟอร์มใบแจ้งเคลมและรายงานตรวจเช็ค (A4 แนวตั้ง) */}
             <div className="w-full print:block">
-              <CheckReportClaimPaper report={report} lang={lang} />
+              <CheckReportClaimPaper
+                report={report}
+                lang={lang}
+                hideSignatures={shouldShowInverterChecklist}
+              />
             </div>
 
             {/* Check List Repair (เฉพาะอินเวอร์เตอร์ / ตู้คอนโทรลที่มีอินเวอร์เตอร์เท่านั้น) */}

@@ -5,10 +5,15 @@ import { DEFAULT_PANEL_COMPONENTS } from "../lib/crConstants";
 
 interface CrInspectionPaperProps {
   report: any;
+  hideSignatures?: boolean;
   className?: string;
 }
 
-export default function CrInspectionPaper({ report, className = "" }: CrInspectionPaperProps) {
+export default function CrInspectionPaper({
+  report,
+  hideSignatures = false,
+  className = "",
+}: CrInspectionPaperProps) {
   const checkDateStr = report?.checkDate
     ? new Date(report.checkDate).toLocaleDateString("th-TH", {
       year: "numeric",
@@ -612,8 +617,9 @@ export default function CrInspectionPaper({ report, className = "" }: CrInspecti
         )}
       </div>
 
-      {/* Signature Section */}
-      {(() => {
+      {/* Signature Section (Omitted when CheckListRepairPaper already carries the signature block) */}
+      {!hideSignatures &&
+        (() => {
         const inspectorSig =
           report?.inspectorSignature ||
           (report?.diodeMeasurement as any)?.inspectorSignature ||

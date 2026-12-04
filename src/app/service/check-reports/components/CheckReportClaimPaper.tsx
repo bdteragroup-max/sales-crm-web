@@ -13,12 +13,14 @@ import {
 interface CheckReportClaimPaperProps {
   report: any;
   lang?: "TH" | "EN";
+  hideSignatures?: boolean;
   className?: string;
 }
 
 export default function CheckReportClaimPaper({
   report,
   lang = "TH",
+  hideSignatures = false,
   className = "",
 }: CheckReportClaimPaperProps) {
   const isEn = lang === "EN";
@@ -998,9 +1000,10 @@ export default function CheckReportClaimPaper({
 
 
       {/* ───────────────────────────────────────────────────────────
-          8.5 SIGNATURES & APPROVAL
+          8.5 SIGNATURES & APPROVAL (Omitted when CheckListRepairPaper already carries the signature block)
       ─────────────────────────────────────────────────────────── */}
-      {(() => {
+      {!hideSignatures &&
+        (() => {
         const inspectorSig =
           report?.inspectorSignature ||
           (report?.diodeMeasurement as any)?.inspectorSignature ||
