@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { translateReportData } from "@/app/actions/translateReport";
 import { Sparkles, Loader2, FileText } from "lucide-react";
 import { getWarrantyStatusLabel } from "../lib/crConstants";
+import CrDocumentHeader from "./CrDocumentHeader";
 
 interface PumpFaultReportPaperProps {
   report: any;
@@ -219,66 +220,43 @@ export default function PumpFaultReportPaper({
         style={{ boxSizing: "border-box" }}
       >
         <div>
-          {/* Header Row: Company Title & Document Number */}
-          <div className="flex items-center justify-between border-b-2 border-black pb-2 mb-3">
-            <div className="flex items-center gap-3">
-              <div className="h-16 w-24 flex items-center justify-start shrink-0">
-                <img
-                  src={logoSrc}
-                  alt={compCode}
-                  className="max-h-16 max-w-full object-contain"
-                />
-              </div>
-              <div>
-                <div className="font-bold text-[13px]">{companyTitle}</div>
-                <div className="text-[10px] text-gray-600">
-                  {isEn
-                    ? "Water Pump & Motor Inspection Division — Pre-Inspection & Fault Report"
-                    : "ฝ่ายบริการและตรวจเช็คปั๊มน้ำ — รายงานสาเหตุการชำรุดเสียหาย"}
-                </div>
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="font-mono font-bold text-[12px] text-black">
-                No. {report?.crNumber || "6811024"}
-              </div>
-              {report?.convertedJobNumber && (
-                <div className="text-[10px] font-bold text-gray-700 font-mono">
-                  Ref RO: {report.convertedJobNumber}
-                </div>
+          {/* Translation status badge (Screen Only) */}
+          {isEn && (isTranslating || translatedData) && (
+            <div className="mb-2 print:hidden flex items-center justify-center">
+              {isTranslating ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                  กำลังแปลข้อมูลภาษาไทยเป็นภาษาอังกฤษอัตโนมัติ (Translating to English...)...
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                  แปลข้อมูลที่กรอกเป็นภาษาอังกฤษเรียบร้อยแล้ว (Auto-translated to English)
+                </span>
               )}
-              <div className="text-[9px] text-gray-500 font-medium">
-                {isEn ? "Page 1 of 2" : "หน้าที่ 1 จาก 2"}
-              </div>
             </div>
-          </div>
+          )}
 
-          {/* Title Matching Excel Template */}
-          <div className="text-center my-3">
-            <h1 className="text-lg font-black uppercase tracking-wider text-black">
-              {mainTitle}
-            </h1>
-            <div className="text-[11px] text-gray-600 font-medium">
-              {isEn
-                ? "(Water Pump Inspection & Faulty Report)"
-                : "(รายงานการตรวจเช็คและสาเหตุการชำรุดเสียหายของปั๊มน้ำ)"}
-            </div>
-            {isEn && (
-              <div className="mt-1.5 print:hidden flex items-center justify-center">
-                {isTranslating ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                    กำลังแปลข้อมูลภาษาไทยเป็นภาษาอังกฤษอัตโนมัติ (Translating to English...)...
-                  </span>
-                ) : translatedData ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                    แปลข้อมูลที่กรอกเป็นภาษาอังกฤษเรียบร้อยแล้ว (Auto-translated to English)
-                  </span>
-                ) : null}
-              </div>
-            )}
-          </div>
+          {/* Symmetrical 3-Zone Document Header (Page 1) */}
+          <CrDocumentHeader
+            companyCode={compCode}
+            crNumber={report?.crNumber}
+            checkDate={report?.checkDate}
+            thirdRowLabel={isEn ? "Page" : "หน้าที่"}
+            thirdRowValue={
+              report?.convertedJobNumber
+                ? `${report.convertedJobNumber} (1/2)`
+                : "1 / 2"
+            }
+            lang={lang}
+            title={mainTitle}
+            subtitle={
+              isEn
+                ? "WATER PUMP INSPECTION & FAULTY REPORT"
+                : "รายงานการตรวจเช็คและสาเหตุการชำรุดเสียหายของปั๊มน้ำ"
+            }
+            className="mb-3"
+          />
 
           {/* 11-Column Excel Table matching the user's uploaded template */}
           <div className="overflow-x-auto mb-4">
@@ -394,34 +372,26 @@ export default function PumpFaultReportPaper({
         style={{ boxSizing: "border-box" }}
       >
         <div>
-          {/* Header Row on Page 2 */}
-          <div className="flex items-center justify-between border-b-2 border-black pb-2 mb-3">
-            <div className="flex items-center gap-3">
-              <div className="h-16 w-24 flex items-center justify-start shrink-0">
-                <img
-                  src={logoSrc}
-                  alt={compCode}
-                  className="max-h-16 max-w-full object-contain"
-                />
-              </div>
-              <div>
-                <div className="font-bold text-[13px]">{companyTitle}</div>
-                <div className="text-[10px] text-gray-600">
-                  {isEn
-                    ? "Damaged Parts & Component Failure Attachment"
-                    : "เอกสารแนบแสดงจุดชำรุดและชิ้นส่วนที่เสียหายของปั๊มน้ำ"}
-                </div>
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="font-mono font-bold text-[12px] text-black">
-                No. {report?.crNumber || "6811024"}
-              </div>
-              <div className="text-[9px] text-gray-500 font-medium">
-                {isEn ? "Page 2 of 2" : "หน้าที่ 2 จาก 2"}
-              </div>
-            </div>
-          </div>
+          {/* Symmetrical 3-Zone Document Header on Page 2 */}
+          <CrDocumentHeader
+            companyCode={compCode}
+            crNumber={report?.crNumber}
+            checkDate={report?.checkDate}
+            thirdRowLabel={isEn ? "Page" : "หน้าที่"}
+            thirdRowValue={
+              report?.convertedJobNumber
+                ? `${report.convertedJobNumber} (2/2)`
+                : "2 / 2"
+            }
+            lang={lang}
+            title={
+              isEn
+                ? "DAMAGED PARTS & FAILURE ATTACHMENT"
+                : "เอกสารแนบแสดงจุดชำรุดและชิ้นส่วนที่เสียหายของปั๊มน้ำ"
+            }
+            subtitle={mainTitle}
+            className="mb-3"
+          />
 
           {/* Subtitle: ปัญหา 1 (Problem 1) on top-left in blue */}
           <div className="font-bold text-[14px] text-[#0066cc] mb-2">

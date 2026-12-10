@@ -1,8 +1,11 @@
 import React from "react";
 import { redirect } from "next/navigation";
 import { getUser } from "@/app/lib/dal";
-import prisma from "@/app/lib/db";
-import { getActiveUsersForCheckReport } from "@/app/actions/inverterCheckReports";
+import {
+  getActiveUsersForCheckReport,
+  getInverterCheckReports,
+  getLatestUserApprovalSignature,
+} from "@/app/actions/inverterCheckReports";
 import CheckReportsClientPage from "./CheckReportsClientPage";
 
 export const dynamic = "force-dynamic";
@@ -15,14 +18,13 @@ export default async function CheckReportsPage() {
 
   const userRole = session.role || "";
 
-  const [rawReports, rawUsers] = await Promise.all([
-    prisma.inverterCheckReport.findMany({
-      orderBy: { createdAt: "desc" },
-    }),
+  const [reportsRes, rawUsers, savedSupervisorSignatureUrl] = await Promise.all([
+    getInverterCheckReports(),
     getActiveUsersForCheckReport(),
+    getLatestUserApprovalSignature(),
   ]);
 
-  const reports = JSON.parse(JSON.stringify(rawReports));
+  const reports = JSON.parse(JSON.stringify(reportsRes.data || []));
   const users = JSON.parse(JSON.stringify(rawUsers));
 
   return (
@@ -31,8 +33,10 @@ export default async function CheckReportsPage() {
         initialReports={reports}
         users={users}
         companies={[]}
+        currentUserId={session.id}
         currentUserName={session.fullName || ""}
         userRole={userRole}
+        savedSupervisorSignatureUrl={savedSupervisorSignatureUrl}
       />
     </main>
   );

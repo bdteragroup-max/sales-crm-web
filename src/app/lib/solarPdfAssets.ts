@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import puppeteer from 'puppeteer-core';
-import chromium from '@sparticuz/chromium';
 import type { SurveyCompanyCode } from '@/app/lib/surveyMetadata';
+import {
+  renderHtmlToPdfSafe,
+  resolveAndOptimizeImagesToDataUris,
+} from '@/app/lib/puppeteerPdfRenderer';
 
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -231,57 +233,9 @@ function guessMimeFromExt(filePath: string): string {
 export async function resolveSolarImagesToDataUris(
   urls: (string | null | undefined)[]
 ): Promise<Record<string, string>> {
-  const resolved: Record<string, string> = {};
-  const uniqueUrls = Array.from(
-    new Set(urls.map((u) => (u || '').trim()).filter((u) => Boolean(u) && !u.startsWith('data:')))
-  );
-  if (uniqueUrls.length === 0) return resolved;
-
-  const publicDir = path.resolve(process.cwd(), 'public');
-
-  await Promise.allSettled(
-    uniqueUrls.map(async (rawUrl) => {
-      try {
-        if (rawUrl.startsWith('/') && !rawUrl.startsWith('//')) {
-          const rel = rawUrl.split('?')[0].split('#')[0].replace(/^\/+/, '');
-          const fullPath = path.resolve(publicDir, rel);
-          if (!fullPath.startsWith(publicDir) || !fs.existsSync(fullPath)) return;
-          const stat = fs.statSync(fullPath);
-          if (stat.size > MAX_IMAGE_BYTES) return;
-          const mime = guessMimeFromExt(fullPath);
-          resolved[rawUrl] = `data:${mime};base64,${fs.readFileSync(fullPath).toString('base64')}`;
-          return;
-        }
-
-        if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
-          return;
-        }
-
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 9000);
-        try {
-          const res = await fetch(rawUrl, { signal: controller.signal });
-          if (!res.ok) return;
-          const lenHdr = Number(res.headers.get('content-length') || 0);
-          if (lenHdr > MAX_IMAGE_BYTES) return;
-          const arrBuf = await res.arrayBuffer();
-          if (arrBuf.byteLength === 0 || arrBuf.byteLength > MAX_IMAGE_BYTES) return;
-          const ctHeader = (res.headers.get('content-type') || '')
-            .split(';')[0]
-            .trim()
-            .toLowerCase();
-          const mime = ctHeader.startsWith('image/') ? ctHeader : guessMimeFromExt(rawUrl);
-          resolved[rawUrl] = `data:${mime};base64,${Buffer.from(arrBuf).toString('base64')}`;
-        } finally {
-          clearTimeout(timer);
-        }
-      } catch {
-        // Fallback to raw URL
-      }
-    })
-  );
-
-  return resolved;
+  return resolveAndOptimizeImagesToDataUris(urls, {
+    maxSourceBytes: MAX_IMAGE_BYTES,
+  });
 }
 
 export async function renderHtmlToA4PdfBuffer(
@@ -293,64 +247,23 @@ export async function renderHtmlToA4PdfBuffer(
     footerTemplate?: string;
   }
 ): Promise<Uint8Array> {
-  const isLocal = process.env.NODE_ENV === 'development';
-  let browser: Awaited<ReturnType<typeof puppeteer.launch>> | null = null;
-  try {
-    browser = await puppeteer.launch({
-      args: isLocal ? ['--no-sandbox', '--disable-setuid-sandbox'] : chromium.args,
-      executablePath: isLocal
-        ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-        : await chromium.executablePath(),
-      headless: true,
-    });
+  const margin = options?.margin || {
+    top: '11mm',
+    bottom: '13mm',
+    left: '12mm',
+    right: '12mm',
+  };
 
-    const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: 'load', timeout: 45000 });
-    await page.evaluate(() => document.fonts.ready);
-    await page.evaluate(async () => {
-      const images = Array.from(document.querySelectorAll('img'));
-      await Promise.all(
-        images.map((img) => {
-          if (img.complete) return Promise.resolve();
-          return new Promise<void>((resolve) => {
-            const timer = setTimeout(() => resolve(), 8000);
-            img.onload = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-            img.onerror = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-          });
-        })
-      );
-    });
-
-    const margin = options?.margin || {
-      top: '11mm',
-      bottom: '13mm',
-      left: '12mm',
-      right: '12mm',
-    };
-
-    const pdf = await page.pdf({
-      format: 'A4',
-      printBackground: true,
-      preferCSSPageSize: true,
-      displayHeaderFooter: options?.displayHeaderFooter ?? true,
-      headerTemplate: options?.headerTemplate || '<span></span>',
-      footerTemplate:
-        options?.footerTemplate ||
-        '<div style="width:100%;font-size:9px;color:#64748b;text-align:right;padding:0 12mm 3mm 12mm;font-family:Sarabun,Tahoma,sans-serif;">หน้า <span class="pageNumber"></span> / <span class="totalPages"></span></div>',
-      margin,
-    });
-
-    return pdf;
-  } finally {
-    if (browser) {
-      await browser.close().catch(() => {});
-    }
-  }
+  return renderHtmlToPdfSafe(html, {
+    format: 'A4',
+    printBackground: true,
+    preferCSSPageSize: true,
+    displayHeaderFooter: options?.displayHeaderFooter ?? true,
+    headerTemplate: options?.headerTemplate || '<span></span>',
+    footerTemplate:
+      options?.footerTemplate ||
+      '<div style="width:100%;font-size:9px;color:#64748b;text-align:right;padding:0 12mm 3mm 12mm;font-family:Sarabun,Tahoma,sans-serif;">หน้า <span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+    margin,
+  });
 }
 

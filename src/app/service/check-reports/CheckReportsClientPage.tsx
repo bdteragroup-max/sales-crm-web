@@ -30,10 +30,15 @@ import {
   Cog,
   Droplets,
   SlidersHorizontal,
+  FileSignature,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import Swal from "sweetalert2";
 import { deleteInverterCheckReport } from "@/app/actions/inverterCheckReports";
+import {
+  canUserApproveCheckReport,
+  extractCheckReportApprovalMeta,
+} from "@/app/lib/checkReportApproval";
 import {
   STATUS_CONFIG,
   COMPANY_OPTIONS,
@@ -42,21 +47,26 @@ import {
   EquipmentType,
 } from "./lib/crConstants";
 import ConvertToRoModal from "./components/ConvertToRoModal";
+import CrSupervisorApproveModal from "./components/CrSupervisorApproveModal";
 
 interface CheckReportsClientPageProps {
   initialReports: any[];
   users: any[];
   companies: any[];
+  currentUserId?: string;
   currentUserName?: string;
   userRole?: string;
+  savedSupervisorSignatureUrl?: string | null;
 }
 
 export default function CheckReportsClientPage({
   initialReports = [],
   users = [],
   companies = [],
+  currentUserId = "",
   currentUserName = "",
   userRole = "",
+  savedSupervisorSignatureUrl = null,
 }: CheckReportsClientPageProps) {
   const router = useRouter();
   const [reports, setReports] = useState<any[]>(initialReports);
@@ -64,12 +74,25 @@ export default function CheckReportsClientPage({
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [companyFilter, setCompanyFilter] = useState("ALL");
   const [equipmentFilter, setEquipmentFilter] = useState("ALL");
+  const [approvalFilter, setApprovalFilter] = useState<"ALL" | "WAITING_APPROVAL" | "APPROVED">("ALL");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Convert Modal State
   const [selectedReportForConvert, setSelectedReportForConvert] = useState<any | null>(null);
   const [isConvertModalOpen, setIsConvertModalOpen] = useState(false);
+
+  // Supervisor Approve & Sign Modal State
+  const [approveModalReport, setApproveModalReport] = useState<any | null>(null);
+
+  const currentUserCtx = useMemo(
+    () => ({
+      id: currentUserId,
+      fullName: currentUserName,
+      role: userRole,
+    }),
+    [currentUserId, currentUserName, userRole]
+  );
 
   // Sync initialReports
   useEffect(() => {
@@ -83,7 +106,11 @@ export default function CheckReportsClientPage({
     const converted = reports.filter((r) => r.status === "CONVERTED_TO_RO").length;
     const claim = reports.filter((r) => r.status === "WARRANTY_CLAIM").length;
     const closed = reports.filter((r) => r.status === "CLOSED_NO_REPAIR").length;
-    return { total, pending, converted, claim, closed };
+    const waitingApproval = reports.filter(
+      (r) => !extractCheckReportApprovalMeta(r).approverSignature
+    ).length;
+    const approvedSigned = total - waitingApproval;
+    return { total, pending, converted, claim, closed, waitingApproval, approvedSigned };
   }, [reports]);
 
   // Company Counts
@@ -131,6 +158,13 @@ export default function CheckReportsClientPage({
         if (itemType !== equipmentFilter) return false;
       }
 
+      // Supervisor Signature Approval Filter
+      if (approvalFilter !== "ALL") {
+        const hasSupSig = Boolean(extractCheckReportApprovalMeta(r).approverSignature);
+        if (approvalFilter === "WAITING_APPROVAL" && hasSupSig) return false;
+        if (approvalFilter === "APPROVED" && !hasSupSig) return false;
+      }
+
       // Search Query
       if (search.trim()) {
         const q = search.toLowerCase().trim();
@@ -163,7 +197,7 @@ export default function CheckReportsClientPage({
 
       return true;
     });
-  }, [reports, search, statusFilter, companyFilter, equipmentFilter]);
+  }, [reports, search, statusFilter, companyFilter, equipmentFilter, approvalFilter]);
 
   // Copy CR Number
   const copyCrNumber = (crNumber: string, id: string) => {
@@ -276,7 +310,8 @@ export default function CheckReportsClientPage({
     search.trim() !== "" ||
     statusFilter !== "ALL" ||
     companyFilter !== "ALL" ||
-    equipmentFilter !== "ALL";
+    equipmentFilter !== "ALL" ||
+    approvalFilter !== "ALL";
 
   return (
     <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
@@ -571,6 +606,42 @@ export default function CheckReportsClientPage({
                 );
               })}
             </div>
+            {/* Approval Filter Pills */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-bold uppercase text-gray-400 flex items-center gap-1 mr-1">
+                <ShieldCheck size={13} /> ลายเซ็นหัวหน้า:
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setApprovalFilter((prev) =>
+                    prev === "WAITING_APPROVAL" ? "ALL" : "WAITING_APPROVAL"
+                  )
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  approvalFilter === "WAITING_APPROVAL"
+                    ? "bg-amber-600 text-white border-amber-600 shadow-xs"
+                    : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                }`}
+              >
+                <Clock size={12} />
+                <span>รออนุมัติ ({stats.waitingApproval})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setApprovalFilter((prev) => (prev === "APPROVED" ? "ALL" : "APPROVED"))
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  approvalFilter === "APPROVED"
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                    : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                }`}
+              >
+                <CheckCircle2 size={12} />
+                <span>อนุมัติแล้ว ({stats.approvedSigned})</span>
+              </button>
+            </div>
           </div>
 
           {/* Right: Active Filters Counter & Reset */}
@@ -587,6 +658,7 @@ export default function CheckReportsClientPage({
                   setStatusFilter("ALL");
                   setCompanyFilter("ALL");
                   setEquipmentFilter("ALL");
+                  setApprovalFilter("ALL");
                 }}
                 className="inline-flex items-center gap-1 py-1.5 px-3 rounded-xl bg-red-50 hover:bg-red-100 text-[#ff2301] border border-red-200 text-xs font-bold transition-all cursor-pointer"
               >
@@ -741,9 +813,23 @@ export default function CheckReportsClientPage({
                         </p>
                       </td>
 
-                      {/* Inspector */}
+                      {/* Inspector & Supervisor Approval Status */}
                       <td className="py-3 px-3 text-gray-600 whitespace-nowrap font-medium">
-                        {report.inspectorName || "—"}
+                        <div>{report.inspectorName || "—"}</div>
+                        {(() => {
+                          const appMeta = extractCheckReportApprovalMeta(report);
+                          return appMeta.approverSignature ? (
+                            <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                              <span>หัวหน้าอนุมัติแล้ว</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                              <Clock className="w-3 h-3 text-amber-500" />
+                              <span>รอหัวหน้าอนุมัติ</span>
+                            </span>
+                          );
+                        })()}
                       </td>
 
                       {/* Status & Linked RO */}
@@ -775,6 +861,39 @@ export default function CheckReportsClientPage({
                       {/* Actions */}
                       <td className="py-3 px-4 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1.5">
+                          {/* Supervisor Approve & Sign Button (matches /requisitions internal requisition workflow) */}
+                          {(() => {
+                            const appMeta = extractCheckReportApprovalMeta(report);
+                            const canApproveThis = canUserApproveCheckReport(
+                              currentUserCtx,
+                              report
+                            );
+                            if (!canApproveThis) return null;
+                            if (!appMeta.approverSignature) {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setApproveModalReport(report)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#ff2301] hover:bg-[#d91e01] text-white font-bold text-xs shadow-xs shadow-red-500/20 transition-all cursor-pointer"
+                                  title="กดอนุมัติและลงลายเซ็นหัวหน้างานใน Report"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>อนุมัติ</span>
+                                </button>
+                              );
+                            }
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setApproveModalReport(report)}
+                                className="p-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer shadow-2xs"
+                                title="ลงนามอนุมัติแล้ว (คลิกเพื่อดูหรือแก้ไขลายเซ็นหัวหน้างาน)"
+                              >
+                                <FileSignature className="w-4 h-4" />
+                              </button>
+                            );
+                          })()}
+
                           {/* Print Report */}
                           <Link
                             href={`/service/check-reports/${report.id}/print`}
@@ -856,6 +975,39 @@ export default function CheckReportsClientPage({
           }}
         />
       )}
+
+      {/* ───────────────────────────────────────────────────────────
+          6. SUPERVISOR APPROVE & SIGNATURE MODAL
+      ─────────────────────────────────────────────────────────── */}
+      <CrSupervisorApproveModal
+        report={approveModalReport}
+        isOpen={Boolean(approveModalReport)}
+        onClose={() => setApproveModalReport(null)}
+        currentUserName={currentUserName}
+        currentUserRole={userRole}
+        savedSupervisorSignatureUrl={savedSupervisorSignatureUrl}
+        onApproved={(payload) => {
+          setReports((prev) =>
+            prev.map((r) =>
+              r.id === payload.reportId
+                ? {
+                    ...r,
+                    approvedByName: payload.approvedByName,
+                    approvedDate: payload.approvedDate,
+                    approverSignature: payload.approverSignature,
+                    reportBy: payload.approvedByName,
+                    diodeMeasurement: {
+                      ...((r.diodeMeasurement as Record<string, unknown>) || {}),
+                      approvedByName: payload.approvedByName,
+                      approvedDate: payload.approvedDate,
+                      approverSignature: payload.approverSignature,
+                    },
+                  }
+                : r
+            )
+          );
+        }}
+      />
     </div>
   );
 }

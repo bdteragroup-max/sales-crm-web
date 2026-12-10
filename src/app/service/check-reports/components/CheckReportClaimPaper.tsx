@@ -9,6 +9,7 @@ import {
   DEFAULT_PANEL_COMPONENTS,
   normalizeWarrantyStatusCode,
 } from "../lib/crConstants";
+import CrDocumentHeader from "./CrDocumentHeader";
 
 interface CheckReportClaimPaperProps {
   report: any;
@@ -241,112 +242,46 @@ export default function CheckReportClaimPaper({
       className={`check-report-claim-paper print-page-sheet bg-white border-2 border-black text-black font-['Sarabun',sans-serif] text-[12px] leading-tight max-w-[794px] mx-auto p-6 box-border min-h-[960px] shadow-sm print:border-none print:p-0 print:shadow-none print:min-h-0 print:h-auto print:max-w-none print:w-full ${className}`}
       style={{ boxSizing: "border-box" }}
     >
-      {/* ───────────────────────────────────────────────────────────
-          1. HEADER WITH COMPANY LOGOS & ADDRESS
-      ─────────────────────────────────────────────────────────── */}
-      <div className="flex items-start justify-between border-b-2 border-black pb-3">
-        <div className="flex items-center gap-2.5">
-          <img src="/4.png" alt="Tera Group" className="h-14 object-contain" />
-          <img src="/6.png" alt="Tera Electric" className="h-12 object-contain" />
-          <img src="/7.png" alt="Tera Power" className="h-12 object-contain" />
-          <div className="border-l-2 border-slate-300 pl-3 ml-1">
-            <div className="text-[13px] font-bold text-black tracking-tight leading-tight">
-              {companyTitle}
-            </div>
-            <div className="text-[10px] text-slate-600 font-semibold tracking-tight">
-              Tera Group Co., Ltd.
-            </div>
-            <div className="text-[9.5px] text-slate-500 mt-0.5 leading-tight">
-              {isEn
-                ? isPump
-                  ? "Water Pump Inspection & Service Division"
-                  : isMotor
-                    ? "Electric Motor Inspection & Service Division"
-                    : "Customer Service & Technical Support Division"
-                : isPump
-                  ? "ฝ่ายบริการและตรวจเช็คปั๊มน้ำ (Water Pump Service Division)"
-                  : isMotor
-                    ? "ฝ่ายบริการและตรวจเช็คมอเตอร์ไฟฟ้า (Motor Service Division)"
-                    : "ฝ่ายบริการและซ่อมบำรุง (Customer Service & Technical Support)"}
-            </div>
-          </div>
+      {/* Translation status badge (hidden in print) */}
+      {isEn && (isTranslating || translatedData) && (
+        <div className="mb-2 print:hidden flex items-center justify-center">
+          {isTranslating ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+              <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+              Translating report data into English...
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <Sparkles className="w-3 h-3 text-emerald-600" />
+              English translation ready
+            </span>
+          )}
         </div>
-
-        {/* Document Number Box */}
-        <div className="text-right">
-          <table className="border-collapse border border-black text-[11px] ml-auto">
-            <tbody>
-              <tr>
-                <td className="bg-neutral-100 font-bold px-2.5 py-1 border border-black text-right whitespace-nowrap">
-                  {isEn ? "CR Number" : "เลขที่รายงาน (CR No.)"}
-                </td>
-                <td className="font-mono font-bold text-red-700 px-3 py-1 border border-black text-left whitespace-nowrap">
-                  {report?.crNumber || "-"}
-                </td>
-              </tr>
-              <tr>
-                <td className="bg-neutral-100 font-bold px-2.5 py-1 border border-black text-right whitespace-nowrap">
-                  {isEn ? "Date" : "วันที่ตรวจเช็ค (Date)"}
-                </td>
-                <td className="px-3 py-1 border border-black text-left whitespace-nowrap" suppressHydrationWarning>
-                  {checkDateStr}
-                </td>
-              </tr>
-              <tr>
-                <td className="bg-neutral-100 font-bold px-2.5 py-1 border border-black text-right whitespace-nowrap">
-                  {isEn ? "Inspector" : "ผู้ตรวจเช็ค (Inspector)"}
-                </td>
-                <td className="px-3 py-1 border border-black text-left whitespace-nowrap font-medium text-slate-900">
-                  {displayInspector}
-                </td>
-              </tr>
-              {report?.convertedJobNumber && (
-                <tr>
-                  <td className="bg-neutral-100 font-bold px-2.5 py-1 border border-black text-right whitespace-nowrap">
-                    {isEn ? "Ref RO" : "อ้างอิงใบรับซ่อม (RO)"}
-                  </td>
-                  <td className="font-mono font-bold text-blue-700 px-3 py-1 border border-black text-left whitespace-nowrap">
-                    {report.convertedJobNumber}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      )}
 
       {/* ───────────────────────────────────────────────────────────
-          2. DOCUMENT TITLE BANNER
+          1. SYMMETRICAL 3-ZONE ISO DOCUMENT HEADER
       ─────────────────────────────────────────────────────────── */}
-      <div className="text-center my-3 py-1.5 bg-neutral-100 border border-black">
-        <h1 className="text-[15px] font-bold tracking-wide uppercase text-black m-0">
-          {isEn
+      <CrDocumentHeader
+        companyCode={compCode}
+        crNumber={report?.crNumber}
+        checkDateStr={checkDateStr}
+        refRoNumber={report?.convertedJobNumber}
+        thirdRowLabel={isEn ? "Inspector" : "ผู้ตรวจ"}
+        thirdRowValue={displayInspector}
+        lang={lang}
+        title={
+          isEn
             ? "SERVICE CLAIM & INSPECTION REPORT"
-            : "ใบแจ้งเคลมและรายงานตรวจเช็คสินค้า (Service Claim & Inspection Report)"}
-        </h1>
-        <div className="text-[10px] text-slate-600 font-medium">
-          {isEn
-            ? `Official Inspection, Fault Diagnosis & Warranty Claim Assessment Form (${equipmentLabel})`
-            : `แบบฟอร์มบันทึกผลการตรวจสอบ วิเคราะห์สาเหตุความเสียหาย และแจ้งเคลม/ส่งซ่อม (${equipmentLabel})`}
-        </div>
-
-        {/* Translation status badge (hidden in print) */}
-        {isEn && (
-          <div className="mt-1 print:hidden flex items-center justify-center">
-            {isTranslating ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
-                Translating report data into English...
-              </span>
-            ) : translatedData ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <Sparkles className="w-3 h-3 text-emerald-600" />
-                English translation ready
-              </span>
-            ) : null}
-          </div>
-        )}
-      </div>
+            : "ใบแจ้งเคลมและรายงานตรวจเช็คสินค้า"
+        }
+        subtitle={
+          isEn
+            ? `OFFICIAL INSPECTION, FAULT DIAGNOSIS & WARRANTY ASSESSMENT (${equipmentLabel})`
+            : `SERVICE CLAIM & INSPECTION REPORT (${equipmentLabel})`
+        }
+        className="mb-2.5"
+      />
 
       {/* ───────────────────────────────────────────────────────────
           3. SECTION 1: ข้อมูลลูกค้า / ผู้ส่งเครื่อง & การรับประกัน

@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'node:fs';
 import path from 'node:path';
-import puppeteer from 'puppeteer-core';
-import chromium from '@sparticuz/chromium';
 import { PDFDocument } from 'pdf-lib';
 import prisma from '@/app/lib/db';
 import { getUser } from '@/app/lib/dal';
 import { loadCommonSolarPdfAssets } from '@/app/lib/solarPdfAssets';
+import {
+  renderHtmlToPdfSafe,
+  resolveAndOptimizeImagesToDataUris,
+} from '@/app/lib/puppeteerPdfRenderer';
 import {
   buildUnsavedDefaultPermitRecord,
   dbGetPeaPermitByProjectId,
@@ -22,6 +24,10 @@ import {
   type PeaPermitDocType,
   type PeaPermitPdfAssets,
 } from './pdfTemplates';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 let cachedStaticAssets: PeaPermitPdfAssets | null = null;
@@ -162,7 +168,6 @@ export async function GET(
   req: NextRequest,
   props: { params: Promise<{ id: string }> | { id: string } }
 ) {
-  let browser: Awaited<ReturnType<typeof puppeteer.launch>> | null = null;
   try {
     const user = await getUser();
     if (!user) {
@@ -336,7 +341,10 @@ export async function GET(
         : record.signatureMode || 'EMBED_ALL';
 
     const allImageUrls = collectAllPeaPermitImageUrls(record, project.checklistImages);
-    const resolvedImageDataUris = await resolveImagesToDataUris(allImageUrls);
+    const resolvedImageDataUris = await resolveAndOptimizeImagesToDataUris(
+      allImageUrls,
+      { maxSourceBytes: MAX_IMAGE_BYTES }
+    );
 
     const assets: PeaPermitPdfAssets = {
       ...loadStaticAssets(),
@@ -351,40 +359,7 @@ export async function GET(
       assets,
     });
 
-    const localChrome = resolveLocalBrowserPath();
-    const useLocal = process.env.NODE_ENV === 'development' && Boolean(localChrome);
-
-    browser = await puppeteer.launch({
-      args: useLocal ? ['--no-sandbox', '--disable-setuid-sandbox'] : chromium.args,
-      executablePath: useLocal ? localChrome! : await chromium.executablePath(),
-      headless: true,
-    });
-
-    const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: 'load', timeout: 30000 });
-    await page.evaluate(() => document.fonts.ready);
-
-    await page.evaluate(async () => {
-      const images = Array.from(document.querySelectorAll('img'));
-      await Promise.all(
-        images.map((img) => {
-          if (img.complete) return Promise.resolve();
-          return new Promise<void>((resolve) => {
-            const timer = setTimeout(() => resolve(), 8000);
-            img.onload = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-            img.onerror = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-          });
-        })
-      );
-    });
-
-    const pdfBuffer = await page.pdf({
+    const pdfBuffer = await renderHtmlToPdfSafe(html, {
       format: 'A4',
       printBackground: true,
       preferCSSPageSize: true,
@@ -395,9 +370,6 @@ export async function GET(
         right: '0mm',
       },
     });
-
-    await browser.close();
-    browser = null;
 
     let finalPdfBytes: Uint8Array = pdfBuffer;
 
@@ -456,9 +428,6 @@ export async function GET(
     });
   } catch (err: unknown) {
     console.error('[pea-permit-pdf] Error generating PDF:', err);
-    if (browser) {
-      await browser.close().catch(() => {});
-    }
     return NextResponse.json(
       {
         error: 'ไม่สามารถสร้างไฟล์ PDF ได้',

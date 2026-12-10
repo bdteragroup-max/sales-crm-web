@@ -72,6 +72,10 @@ import SurveySignatureBox, {
   rememberSignatureInStorage,
 } from "@/app/sales/surveys/components/SurveySignatureBox";
 import {
+  canUserApproveCheckReport,
+  stripRoleSuffixFromSignerName,
+} from "@/app/lib/checkReportApproval";
+import {
   DEFAULT_PANEL_COMPONENTS,
   COMPANY_OPTIONS,
   WARRANTY_STATUS_OPTIONS,
@@ -458,7 +462,9 @@ interface CheckReportFormProps {
   initialActiveBatchIdx?: number;
   users?: any[];
   companies?: any[];
+  currentUserId?: string;
   currentUserName?: string;
+  currentUserRole?: string;
   isEdit?: boolean;
 }
 
@@ -469,7 +475,9 @@ export default function CheckReportForm({
   initialActiveBatchIdx = 0,
   users = [],
   companies = [],
+  currentUserId = "",
   currentUserName = "",
+  currentUserRole = "",
   isEdit = false,
 }: CheckReportFormProps) {
   const router = useRouter();
@@ -552,6 +560,23 @@ export default function CheckReportForm({
     initialData?.approverSignature ||
       (initialData?.diodeMeasurement as any)?.approverSignature ||
       null
+  );
+
+  // Only Supervisors / Managers / Designated Approver can sign the Supervisor approval box (matching /requisitions)
+  const canSignSupervisorSlot = useMemo(
+    () =>
+      canUserApproveCheckReport(
+        {
+          id: currentUserId,
+          fullName: currentUserName,
+          role: currentUserRole,
+        },
+        {
+          approvedByName,
+          diodeMeasurement: initialData?.diodeMeasurement || null,
+        }
+      ),
+    [currentUserId, currentUserName, currentUserRole, approvedByName, initialData?.diodeMeasurement]
   );
 
   // Form State
@@ -1963,7 +1988,9 @@ export default function CheckReportForm({
           approvedByName: approvedByName.trim() || undefined,
           approvedDate: approvedDate || undefined,
           inspectorSignature: inspectorSignature || null,
-          approverSignature: approverSignature || null,
+          approverSignature: canSignSupervisorSlot
+            ? approverSignature || null
+            : undefined,
           convertedJobId: convertedJobId || undefined,
           convertedJobNumber: convertedJobNumber || undefined,
           convertedRepairOrderId: convertedRepairOrderId || undefined,
@@ -4339,20 +4366,55 @@ export default function CheckReportForm({
                   <span>ผู้ตรวจสอบ / หัวหน้างาน (Approved By)</span>
                 </div>
 
-                <SurveySignatureBox
-                  title="ลายเซ็นผู้ตรวจสอบ / หัวหน้างาน"
-                  subtitle="วาดลายเซ็นลงในช่อง หรือกดอัปโหลดรูปลายเซ็น"
-                  signerName={approvedByName || undefined}
-                  value={approverSignature}
-                  savedKeyName={approvedByName.trim() || "approver"}
-                  accentColor="slate"
-                  onChange={(nextSig) => {
-                    setApproverSignature(nextSig);
-                    if (nextSig && !approvedDate) {
-                      setApprovedDate(new Date().toISOString().split("T")[0]);
+                {canSignSupervisorSlot ? (
+                  <SurveySignatureBox
+                    title="ลายเซ็นผู้ตรวจสอบ / หัวหน้างาน"
+                    subtitle="วาดลายเซ็นลงในช่อง ดึงลายเซ็นเดิม หรือกดอัปโหลดรูปลายเซ็น"
+                    signerName={approvedByName || currentUserName || undefined}
+                    value={approverSignature}
+                    savedKeyName={
+                      stripRoleSuffixFromSignerName(
+                        currentUserName || approvedByName
+                      ) || "approver"
                     }
-                  }}
-                />
+                    accentColor="slate"
+                    onChange={(nextSig) => {
+                      setApproverSignature(nextSig);
+                      if (nextSig && !approvedDate) {
+                        setApprovedDate(new Date().toISOString().split("T")[0]);
+                      }
+                    }}
+                  />
+                ) : (
+                  <div className="bg-white border border-dashed border-amber-300 rounded-xl p-4 flex-1 min-h-[150px] flex flex-col items-center justify-center text-center gap-2">
+                    {approverSignature ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={approverSignature}
+                          alt="ลายเซ็นหัวหน้างาน"
+                          className="max-h-20 max-w-full object-contain"
+                        />
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          หัวหน้างานกดอนุมัติและลงลายเซ็นแล้ว
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <div className="w-9 h-9 rounded-full bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center">
+                          <ShieldCheck className="w-4 h-4" />
+                        </div>
+                        <div className="font-bold text-slate-800 text-xs">
+                          รอหัวหน้างานกดอนุมัติและลงลายเซ็น (เหมือนใบเบิกภายใน)
+                        </div>
+                        <p className="text-[11px] text-slate-500 max-w-xs leading-relaxed">
+                          ผู้ทำรายงานไม่สามารถใส่ลายเซ็นแทนหัวหน้างานได้ กรุณาเลือกชื่อหัวหน้างานด้านล่าง เมื่อบันทึกแล้วหัวหน้างานจะกดปุ่ม <b>&ldquo;อนุมัติ&rdquo;</b> เพื่อลงลายเซ็นใน Report ด้วยตนเอง
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 <div className="relative" ref={approverDropdownRef}>
                   <label className="font-semibold text-slate-600 block mb-1">

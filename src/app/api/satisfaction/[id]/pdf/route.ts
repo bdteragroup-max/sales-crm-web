@@ -184,29 +184,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     };
 
     const html = generateSatisfactionPDFHTML(enrichedSurvey);
-
-    const isLocal = process.env.NODE_ENV === 'development';
-
-    const browser = await puppeteer.launch({
-      args: isLocal ? [] : chromium.args,
-      executablePath: isLocal
-        ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-        : await chromium.executablePath(),
-      headless: true,
-    });
-
-    const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "load" });
-
-    await page.evaluate(() => document.fonts.ready);
-
-    const pdf = await page.pdf({
+    const { renderHtmlToPdfSafe } = await import('@/app/lib/puppeteerPdfRenderer');
+    const pdf = await renderHtmlToPdfSafe(html, {
       format: "A4",
       printBackground: true,
       margin: { top: "20mm", bottom: "20mm", left: "15mm", right: "15mm" }
     });
-
-    await browser.close();
 
     return new NextResponse(pdf as any, {
       headers: {

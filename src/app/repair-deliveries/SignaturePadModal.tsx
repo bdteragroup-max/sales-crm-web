@@ -14,8 +14,15 @@ import {
   UserCheck,
   Wrench,
   PenTool,
+  Calendar,
 } from "lucide-react";
 import { updateRepairDelivery } from "@/app/actions/repairDeliveries";
+import {
+  toDeliveryDateInputValue,
+  normalizeDeliveryDateInput,
+  formatDeliveryDateThaiPreview,
+  getTodayBkkYmd,
+} from "@/app/lib/deliveryDateHelper";
 import { getServiceUsers } from "@/app/actions/service-calls";
 import {
   SearchableSalesSelect,
@@ -324,6 +331,7 @@ interface SignaturePadModalProps {
     nameReceiver: string;
     customerPosition: string;
     status: string;
+    deliveryDate?: string | null;
   }) => void;
 }
 
@@ -338,6 +346,7 @@ export default function SignaturePadModal({
   const [sigReceiverUrl, setSigReceiverUrl] = useState<string | null>(null);
   const [nameReceiver, setNameReceiver] = useState("");
   const [customerPosition, setCustomerPosition] = useState("");
+  const [deliveryDate, setDeliveryDate] = useState("");
   const [markCompleted, setMarkCompleted] = useState(true);
   const [salesUsers, setSalesUsers] = useState<SalesUserOption[]>([]);
   const [selectedSalesId, setSelectedSalesId] = useState<string>("");
@@ -361,6 +370,7 @@ export default function SignaturePadModal({
     setSigReceiverUrl(item.sigReceiverUrl || null);
     setNameReceiver(item.nameReceiver || item.customer || "");
     setCustomerPosition(item.customerPosition || "");
+    setDeliveryDate(toDeliveryDateInputValue(item.deliveryDate, true));
     setMarkCompleted(true);
     if (item.salespersonId) {
       setSelectedSalesId(item.salespersonId);
@@ -391,12 +401,14 @@ export default function SignaturePadModal({
     try {
       const nextStatus = markCompleted ? "Completed" : item.status || "Draft";
       const chosenSales = salesUsers.find((u) => u.id === selectedSalesId);
+      const normalizedDate = normalizeDeliveryDateInput(deliveryDate);
       const payload: any = {
         sigSenderUrl,
         nameSender: nameSender.trim(),
         sigReceiverUrl,
         nameReceiver: nameReceiver.trim(),
         customerPosition: customerPosition.trim(),
+        deliveryDate: normalizedDate,
         status: nextStatus,
         salespersonId: selectedSalesId || item.salespersonId || null,
         ...(chosenSales ? { sender: chosenSales.fullName } : {}),
@@ -514,8 +526,41 @@ export default function SignaturePadModal({
             />
           </div>
 
-          {/* Status Auto-Complete Option & Salesperson Notification */}
+          {/* Status Auto-Complete Option, Delivery Date & Salesperson Notification */}
           <div className="p-3.5 sm:p-4 rounded-2xl bg-gray-50 border border-gray-200 space-y-3.5 sm:space-y-4">
+            <div className="pb-3 border-b border-gray-200/80">
+              <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                <label className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#ff2301]" />
+                  <span>วันที่ส่งมอบงาน (Delivery Date)</span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryDate(getTodayBkkYmd())}
+                    className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-red-50 text-[#ff2301] hover:bg-red-100 border border-red-200/80 transition-colors cursor-pointer"
+                  >
+                    ใช้วันนี้
+                  </button>
+                  {deliveryDate && (
+                    <span className="text-[11px] font-semibold text-gray-600">
+                      ({formatDeliveryDateThaiPreview(deliveryDate)})
+                    </span>
+                  )}
+                </div>
+              </div>
+              <input
+                type="date"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+                onBlur={(e) =>
+                  setDeliveryDate(normalizeDeliveryDateInput(e.target.value))
+                }
+                disabled={isSaving}
+                className="w-full sm:max-w-xs px-3.5 py-2 text-base sm:text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-[#ff2301] font-medium text-gray-900"
+              />
+            </div>
+
             <label className="flex items-start sm:items-center gap-3 cursor-pointer select-none">
               <input
                 type="checkbox"

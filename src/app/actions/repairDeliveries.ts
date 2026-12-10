@@ -182,6 +182,35 @@ function getBkkBeYear() {
   return (now.getFullYear() + 543).toString().slice(-2);
 }
 
+function parseDeliveryDateInput(
+  raw: unknown,
+  mode: "create" | "update"
+): Date | null | undefined {
+  if (raw === undefined) {
+    return mode === "create" ? new Date() : undefined;
+  }
+  if (raw === null || (typeof raw === "string" && raw.trim() === "")) {
+    return null;
+  }
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? null : raw;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    const ymdMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (ymdMatch) {
+      let year = parseInt(ymdMatch[1], 10);
+      if (year >= 2400) year -= 543;
+      const isoBkk = `${String(year).padStart(4, "0")}-${ymdMatch[2]}-${ymdMatch[3]}T12:00:00+07:00`;
+      const parsed = new Date(isoBkk);
+      return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+    const parsed = new Date(trimmed);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return undefined;
+}
+
 // Manually or Automatically created
 export async function createRepairDelivery(jobId?: string, autoData?: any) {
   try {
@@ -248,8 +277,10 @@ export async function createRepairDelivery(jobId?: string, autoData?: any) {
       salespersonId,
       signedCompletedAt,
       salesAckStatus,
+      deliveryDate: rawDeliveryDate,
       ...corePrefill
     } = prefill;
+    const parsedCreateDeliveryDate = parseDeliveryDateInput(rawDeliveryDate, "create");
 
     while (!newDelivery && attempts < 10) {
       deliveryNumber = `DN${beYear}-${String(nextNumber).padStart(4, "0")}`;
@@ -257,7 +288,7 @@ export async function createRepairDelivery(jobId?: string, autoData?: any) {
         newDelivery = await prisma.repairDelivery.create({
           data: {
             deliveryNumber,
-            deliveryDate: new Date(),
+            deliveryDate: parsedCreateDeliveryDate,
             status: prefill?.status || (prefill?.sigReceiverUrl ? "Completed" : "Draft"),
             ...corePrefill,
           } as any,
@@ -323,8 +354,14 @@ export async function updateRepairDelivery(id: string, data: any) {
       salesAckById,
       salesAckByName,
       salesAckNote,
+      deliveryDate: rawDeliveryDate,
       ...coreData
     } = data;
+
+    const parsedUpdateDeliveryDate = parseDeliveryDateInput(rawDeliveryDate, "update");
+    if (parsedUpdateDeliveryDate !== undefined) {
+      coreData.deliveryDate = parsedUpdateDeliveryDate;
+    }
 
     await prisma.repairDelivery.update({
       where: { id },
@@ -353,6 +390,8 @@ export async function updateRepairDelivery(id: string, data: any) {
 
     revalidatePath("/repair-deliveries");
     revalidatePath(`/repair-deliveries/${id}`);
+    revalidatePath(`/repair-deliveries/${id}/edit`);
+    revalidatePath(`/repair-deliveries/${id}/pdf`);
     revalidatePath("/sales/delivery-acknowledgements");
     return { success: true };
   } catch (error: any) {

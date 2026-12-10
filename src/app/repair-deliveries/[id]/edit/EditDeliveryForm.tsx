@@ -40,6 +40,12 @@ import {
   searchCompaniesForDelivery,
 } from "@/app/actions/repairDeliveries";
 import { SignaturePadBox } from "@/app/repair-deliveries/SignaturePadModal";
+import {
+  toDeliveryDateInputValue,
+  normalizeDeliveryDateInput,
+  formatDeliveryDateThaiPreview,
+  getTodayBkkYmd,
+} from "@/app/lib/deliveryDateHelper";
 
 interface SalespersonResult {
   id: string;
@@ -95,6 +101,7 @@ export default function EditDeliveryForm({
   // Form State
   const [formData, setFormData] = useState({
     internalCompany: initialData.internalCompany || "TG",
+    deliveryDate: toDeliveryDateInputValue(initialData.deliveryDate, false),
     company: initialData.company || "",
     jobName: initialData.jobName || "",
     customer: initialData.customer || "",
@@ -390,6 +397,7 @@ export default function EditDeliveryForm({
     if (result.isConfirmed) {
       setFormData({
         internalCompany: initialData.internalCompany || "TG",
+        deliveryDate: toDeliveryDateInputValue(initialData.deliveryDate, false),
         company: initialData.company || "",
         jobName: initialData.jobName || "",
         customer: initialData.customer || "",
@@ -455,6 +463,7 @@ export default function EditDeliveryForm({
     try {
       const payload = {
         ...formData,
+        deliveryDate: normalizeDeliveryDateInput(formData.deliveryDate),
       };
 
       const res = await updateRepairDelivery(initialData.id, payload);
@@ -649,6 +658,16 @@ export default function EditDeliveryForm({
                 </div>
               </>
             )}
+            <span className="text-gray-300">•</span>
+            <div className="flex items-center gap-1.5 font-semibold text-gray-700">
+              <Calendar className="w-3.5 h-3.5 text-[#ff2301]" />
+              <span>
+                วันที่ส่งมอบงาน:{" "}
+                <strong className="text-gray-900">
+                  {formatDeliveryDateThaiPreview(formData.deliveryDate) || "ยังไม่ระบุ"}
+                </strong>
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-2 font-medium">
             <span>
@@ -1061,6 +1080,68 @@ export default function EditDeliveryForm({
                   )}
                 </button>
               </div>
+            </div>
+
+            {/* Delivery Date Picker */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                <label className="text-xs font-bold text-gray-700">
+                  วันที่ส่งมอบงาน (Delivery Date)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        deliveryDate: getTodayBkkYmd(),
+                      }))
+                    }
+                    className="px-2.5 py-0.5 rounded-lg text-[11px] font-bold bg-red-50 text-[#ff2301] hover:bg-red-100 border border-red-200/80 transition-colors cursor-pointer"
+                  >
+                    ใช้วันนี้
+                  </button>
+                  {formData.deliveryDate && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          deliveryDate: "",
+                        }))
+                      }
+                      className="px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors cursor-pointer"
+                    >
+                      เว้นว่าง
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="relative">
+                <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <input
+                  type="date"
+                  name="deliveryDate"
+                  value={formData.deliveryDate}
+                  onChange={handleChange}
+                  onBlur={(e) => {
+                    const normalized = normalizeDeliveryDateInput(e.target.value);
+                    if (normalized !== formData.deliveryDate) {
+                      setFormData((prev) => ({ ...prev, deliveryDate: normalized }));
+                    }
+                  }}
+                  className={`${inputClass} pl-10 font-medium`}
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-gray-500 flex items-center justify-between gap-2">
+                <span>
+                  {formData.deliveryDate
+                    ? `แสดงในเอกสาร PDF: ${formatDeliveryDateThaiPreview(formData.deliveryDate)}`
+                    : "เว้นว่างวันที่ในเอกสาร PDF (______/______/______)"}
+                </span>
+              </p>
             </div>
 
             {/* Salesperson in Charge with Autocomplete */}

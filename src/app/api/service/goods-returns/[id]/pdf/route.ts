@@ -305,27 +305,12 @@ export async function GET(req: Request, props: { params: Promise<{ id: string }>
       : '';
 
     const html = generateGoodsReturnHTML(doc, logoBase64, fontRegularBase64, fontBoldBase64);
-    const isLocal = process.env.NODE_ENV === 'development';
-
-    const browser = await puppeteer.launch({
-      args: isLocal ? [] : chromium.args,
-      executablePath: isLocal
-        ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-        : await chromium.executablePath(),
-      headless: true,
-    });
-
-    const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "load" });
-    await page.evaluate(() => document.fonts.ready);
-
-    const pdf = await page.pdf({
+    const { renderHtmlToPdfSafe } = await import('@/app/lib/puppeteerPdfRenderer');
+    const pdf = await renderHtmlToPdfSafe(html, {
       format: "A4",
       printBackground: true,
       margin: { top: "10mm", bottom: "10mm", left: "10mm", right: "10mm" }
     });
-
-    await browser.close();
 
     return new NextResponse(pdf as any, {
       headers: {

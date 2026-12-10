@@ -11,6 +11,9 @@ import {
   RectangleVertical,
   Languages,
   Globe,
+  CheckCircle2,
+  Clock,
+  FileSignature,
 } from "lucide-react";
 import CheckReportClaimPaper from "../../components/CheckReportClaimPaper";
 import CheckListRepairPaper from "../../components/CheckListRepairPaper";
@@ -20,16 +23,41 @@ import InverterFaultReportPaper from "../../components/InverterFaultReportPaper"
 import CrInspectionPaper from "../../components/CrInspectionPaper";
 import FaultReportPaper from "../../components/FaultReportPaper";
 import PhotosPaper from "../../components/PhotosPaper";
+import CrSupervisorApproveModal from "../../components/CrSupervisorApproveModal";
+import {
+  canUserApproveCheckReport,
+  extractCheckReportApprovalMeta,
+  type CheckReportUserContext,
+} from "@/app/lib/checkReportApproval";
 import { EQUIPMENT_TYPE_CONFIG } from "../../lib/crConstants";
 
 interface PrintClientPageProps {
   report: any;
   initialTab?: string;
+  currentUser?: CheckReportUserContext | null;
+  savedSupervisorSignatureUrl?: string | null;
+  openApproveOnLoad?: boolean;
 }
 
 export type ViewTab = "claim" | "fault" | "checklist" | "photos" | "all";
 
-export default function PrintClientPage({ report, initialTab }: PrintClientPageProps) {
+export default function PrintClientPage({
+  report: initialReport,
+  initialTab,
+  currentUser = null,
+  savedSupervisorSignatureUrl = null,
+  openApproveOnLoad = false,
+}: PrintClientPageProps) {
+  const [report, setReport] = useState<any>(initialReport);
+  useEffect(() => {
+    setReport(initialReport);
+  }, [initialReport]);
+
+  const approvalMeta = extractCheckReportApprovalMeta(report);
+  const canApproveReport = canUserApproveCheckReport(currentUser, report);
+  const [isApproveModalOpen, setIsApproveModalOpen] = useState<boolean>(
+    () => Boolean(openApproveOnLoad && canApproveReport && !approvalMeta.approverSignature)
+  );
   const searchParams = useSearchParams();
   const requestedTab = initialTab || searchParams?.get("tab") || "";
 
@@ -159,6 +187,31 @@ export default function PrintClientPage({ report, initialTab }: PrintClientPageP
                 <RectangleVertical size={14} className="text-emerald-700" />
                 <span>โหมดการพิมพ์: <b>แนวตั้ง A4 (Portrait)</b></span>
               </span>
+            )}
+
+            {/* Supervisor Approve & Sign Button */}
+            {canApproveReport && (
+              <button
+                type="button"
+                onClick={() => setIsApproveModalOpen(true)}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-xs transition cursor-pointer active:scale-95 ${
+                  approvalMeta.approverSignature
+                    ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300"
+                    : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20"
+                }`}
+              >
+                {approvalMeta.approverSignature ? (
+                  <>
+                    <FileSignature size={15} />
+                    <span>อนุมัติแล้ว (แก้ไขลายเซ็น)</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={15} />
+                    <span>อนุมัติ &amp; ลงลายเซ็นหัวหน้างาน</span>
+                  </>
+                )}
+              </button>
             )}
 
             {/* Print Button */}
@@ -352,6 +405,35 @@ export default function PrintClientPage({ report, initialTab }: PrintClientPageP
             </div>
           </div>
         </div>
+
+        {/* Pending Supervisor Signature Callout Banner (Hidden when printing) */}
+        {!approvalMeta.approverSignature && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-50 border border-amber-300 text-amber-950 px-4 py-2.5 rounded-2xl shadow-2xs text-xs">
+            <div className="flex items-center gap-2">
+              <Clock size={16} className="text-amber-600 shrink-0" />
+              <span>
+                <b>รอหัวหน้างานกดอนุมัติและลงลายเซ็น:</b>{" "}
+                {approvalMeta.approvedByName
+                  ? `ผู้ตรวจสอบที่ระบุคือ ${approvalMeta.approvedByName}`
+                  : "ยังไม่มีลายเซ็นผู้ตรวจสอบ / หัวหน้างานในเอกสารนี้"}
+              </span>
+            </div>
+            {canApproveReport ? (
+              <button
+                type="button"
+                onClick={() => setIsApproveModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition cursor-pointer"
+              >
+                <CheckCircle2 size={14} />
+                <span>กดอนุมัติ &amp; ใส่ลายเซ็นตอนนี้</span>
+              </button>
+            ) : (
+              <span className="text-[11px] font-semibold text-amber-800">
+                เฉพาะหัวหน้างานผู้อนุมัติเท่านั้นที่สามารถกดอนุมัติและใส่ลายเซ็นได้
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ───────────────────────────────────────────────────────────
@@ -467,6 +549,30 @@ export default function PrintClientPage({ report, initialTab }: PrintClientPageP
           }
         }
       `,
+        }}
+      />
+
+      <CrSupervisorApproveModal
+        report={report}
+        isOpen={isApproveModalOpen}
+        onClose={() => setIsApproveModalOpen(false)}
+        currentUserName={currentUser?.fullName || ""}
+        currentUserRole={currentUser?.role || ""}
+        savedSupervisorSignatureUrl={savedSupervisorSignatureUrl}
+        onApproved={(payload) => {
+          setReport((prev: any) => ({
+            ...prev,
+            approvedByName: payload.approvedByName,
+            approvedDate: payload.approvedDate,
+            approverSignature: payload.approverSignature,
+            reportBy: payload.approvedByName,
+            diodeMeasurement: {
+              ...((prev?.diodeMeasurement as Record<string, unknown>) || {}),
+              approvedByName: payload.approvedByName,
+              approvedDate: payload.approvedDate,
+              approverSignature: payload.approverSignature,
+            },
+          }));
         }}
       />
     </div>

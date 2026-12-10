@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { EQUIPMENT_TYPE_CONFIG, getWarrantyStatusLabel } from "../lib/crConstants";
 import { translateReportData } from "@/app/actions/translateReport";
 import { Sparkles, Loader2 } from "lucide-react";
+import CrDocumentHeader from "./CrDocumentHeader";
 
 interface FaultReportPaperProps {
   report: any;
@@ -170,48 +171,38 @@ export default function FaultReportPaper({
       style={{ boxSizing: "border-box" }}
     >
       <div>
-        {/* Header with Logos */}
-        <div className="flex items-center justify-between border-b-2 border-black pb-2 mb-2">
-          <div className="flex items-center gap-2">
-            <img src="/4.png" alt="Tera Group" className="h-12 object-contain" />
-            <img src="/6.png" alt="Tera Electric" className="h-10 object-contain" />
-            <img src="/7.png" alt="Tera Power" className="h-10 object-contain" />
+        {/* Translation status badge (Screen Only) */}
+        {isEn && (isTranslating || translatedData) && (
+          <div className="mb-2 print:hidden flex items-center justify-center">
+            {isTranslating ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+                กำลังแปลข้อมูลเป็นภาษาอังกฤษอัตโนมัติ...
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <Sparkles className="w-3 h-3 text-emerald-600" />
+                แปลข้อมูลภาษาไทยเป็นภาษาอังกฤษอัตโนมัติแล้ว
+              </span>
+            )}
           </div>
-          <div className="text-right">
-            <div className="text-[11px] font-bold text-gray-800">
-              {report?.companyCode === "TP"
-                ? "TERA POWER CO., LTD."
-                : report?.companyCode === "TE"
-                ? "TERA ELECTRIC CO., LTD."
-                : "TERA GROUP CO., LTD."}
-            </div>
-            <div className="text-[10px] text-gray-500 font-mono">
-              Ref CR: {report?.crNumber || "-"}
-            </div>
-          </div>
-        </div>
+        )}
 
-        {/* Title */}
-        <div className="text-center my-2">
-          <h2 className="text-base font-black tracking-wide text-black uppercase">
-            {isEn ? eqConfig.faultReportTitleEn : eqConfig.faultReportTitleTh}
-          </h2>
-          {isEn && (
-            <div className="mt-1 print:hidden flex items-center justify-center">
-              {isTranslating ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                  <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
-                  กำลังแปลข้อมูลเป็นภาษาอังกฤษอัตโนมัติ...
-                </span>
-              ) : translatedData ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <Sparkles className="w-3 h-3 text-emerald-600" />
-                  แปลข้อมูลภาษาไทยเป็นภาษาอังกฤษอัตโนมัติแล้ว
-                </span>
-              ) : null}
-            </div>
-          )}
-        </div>
+        {/* Symmetrical 3-Zone Document Header */}
+        <CrDocumentHeader
+          companyCode={report?.companyCode}
+          crNumber={report?.crNumber}
+          checkDate={report?.checkDate}
+          refRoNumber={report?.convertedJobNumber}
+          lang={lang}
+          title={isEn ? eqConfig.faultReportTitleEn : eqConfig.faultReportTitleTh}
+          subtitle={
+            isEn
+              ? `${eqConfig.labelEn} INSPECTION & FAULT DIAGNOSIS REPORT`
+              : eqConfig.faultReportTitleEn
+          }
+          className="mb-2.5"
+        />
 
         {/* Spec & Fault Details Table */}
         <table className="w-full border-collapse border border-black text-[10.5px] mb-3">

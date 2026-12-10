@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { translateReportData } from "@/app/actions/translateReport";
 import { Sparkles, Loader2 } from "lucide-react";
 import { getWarrantyStatusLabel } from "../lib/crConstants";
+import CrDocumentHeader from "./CrDocumentHeader";
 
 interface InverterFaultReportPaperProps {
   report: any;
@@ -196,65 +197,39 @@ export default function InverterFaultReportPaper({
         style={{ boxSizing: "border-box" }}
       >
         <div>
-          {/* Header Row: Company Title & Document Number */}
-          <div className="flex items-center justify-between border-b-2 border-black pb-2 mb-3">
-            <div className="flex items-center gap-3">
-              <div className="h-14 w-24 flex items-center justify-start shrink-0">
-                <img
-                  src={logoSrc}
-                  alt={compCode}
-                  className="max-h-14 max-w-full object-contain"
-                />
-              </div>
-              <div>
-                <div className="font-bold text-[13px]">{companyTitle}</div>
-                <div className="text-[10px] text-gray-600">
-                  {isEn
-                    ? "Inverter & Drive System Division — Pre-Inspection & Fault Report"
-                    : "ฝ่ายบริการและตรวจเช็คอินเวอร์เตอร์ — รายงานสาเหตุการชำรุดเสียหาย"}
-                </div>
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="font-mono font-bold text-[12px] text-black">
-                CR: {report?.crNumber || "-"}
-              </div>
-              {report?.convertedJobNumber && (
-                <div className="text-[10px] font-bold text-gray-700 font-mono">
-                  Ref RO: {report.convertedJobNumber}
-                </div>
+          {/* Translation status badge (Screen Only) */}
+          {isEn && (isTranslating || translatedData) && (
+            <div className="mb-1.5 print:hidden flex items-center justify-center">
+              {isTranslating ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                  <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+                  กำลังแปลข้อมูลภาษาไทยเป็นภาษาอังกฤษอัตโนมัติ...
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <Sparkles className="w-3 h-3 text-emerald-600" />
+                  แปลข้อมูลภาษาอังกฤษอัตโนมัติเรียบร้อยแล้ว
+                </span>
               )}
             </div>
-          </div>
+          )}
 
-          {/* Centered Title Matching Screenshot 1 */}
-          <div className="text-center my-2 print:my-1">
-            <h1 className="text-base sm:text-lg font-black uppercase tracking-wider text-black print:text-[13px] print:leading-tight">
-              INVERTER & SOFTSTATER FAULT REPORT
-            </h1>
-            <div className="text-[11px] text-gray-600 font-medium print:text-[9px]">
-              {isEn
-                ? "(Inverter & Soft Starter Inspection and Faulty Report)"
-                : "(รายงานการตรวจเช็คและสาเหตุการชำรุดเสียหายของอินเวอร์เตอร์และซอฟต์สตาร์ทเตอร์)"}
-            </div>
-
-            {/* Translation status badge */}
-            {isEn && (
-              <div className="mt-1 print:hidden flex items-center justify-center">
-                {isTranslating ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                    <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
-                    กำลังแปลข้อมูลภาษาไทยเป็นภาษาอังกฤษอัตโนมัติ...
-                  </span>
-                ) : translatedData ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <Sparkles className="w-3 h-3 text-emerald-600" />
-                    แปลข้อมูลภาษาอังกฤษอัตโนมัติเรียบร้อยแล้ว
-                  </span>
-                ) : null}
-              </div>
-            )}
-          </div>
+          {/* Symmetrical 3-Zone Document Header */}
+          <CrDocumentHeader
+            companyCode={compCode}
+            crNumber={report?.crNumber}
+            checkDate={report?.checkDate}
+            refRoNumber={report?.convertedJobNumber}
+            lang={lang}
+            compact
+            title="INVERTER & SOFT STARTER FAULT REPORT"
+            subtitle={
+              isEn
+                ? "INVERTER & DRIVE SYSTEM PRE-INSPECTION & FAULT REPORT"
+                : "รายงานการตรวจเช็คและสาเหตุการชำรุดเสียหายของอินเวอร์เตอร์และซอฟต์สตาร์ทเตอร์"
+            }
+            className="mb-2 print:mb-1.5"
+          />
 
           {/* 15-Column Table Matching Screenshot 1 */}
           <div className="overflow-x-auto mb-2 print:mb-1.5">

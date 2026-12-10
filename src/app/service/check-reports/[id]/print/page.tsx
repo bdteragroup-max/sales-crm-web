@@ -1,7 +1,10 @@
 import React from "react";
 import { notFound, redirect } from "next/navigation";
 import { getUser } from "@/app/lib/dal";
-import { getInverterCheckReportById } from "@/app/actions/inverterCheckReports";
+import {
+  getInverterCheckReportById,
+  getLatestUserApprovalSignature,
+} from "@/app/actions/inverterCheckReports";
 import PrintClientPage from "./PrintClientPage";
 
 export const dynamic = "force-dynamic";
@@ -21,8 +24,12 @@ export default async function CheckReportPrintPage({
   const { id } = await params;
   const sp = await searchParams;
   const tab = typeof sp?.tab === "string" ? sp.tab : undefined;
+  const openApproveOnLoad = sp?.approve === "1";
 
-  const res = await getInverterCheckReportById(id);
+  const [res, savedSupervisorSignatureUrl] = await Promise.all([
+    getInverterCheckReportById(id),
+    getLatestUserApprovalSignature(),
+  ]);
   if (!res.success || !res.data) {
     notFound();
   }
@@ -32,6 +39,13 @@ export default async function CheckReportPrintPage({
       <PrintClientPage
         report={JSON.parse(JSON.stringify(res.data))}
         initialTab={tab}
+        currentUser={{
+          id: session.id,
+          fullName: session.fullName || "",
+          role: session.role || "",
+        }}
+        savedSupervisorSignatureUrl={savedSupervisorSignatureUrl}
+        openApproveOnLoad={openApproveOnLoad}
       />
     </React.Suspense>
   );

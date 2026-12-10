@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'node:fs';
 import path from 'node:path';
 import prisma from '@/app/lib/db';
-import puppeteer from 'puppeteer-core';
-import chromium from '@sparticuz/chromium';
 import { PDFDocument } from 'pdf-lib';
 import * as XLSX from 'xlsx';
 import { getUser } from '@/app/lib/dal';
+import {
+  renderHtmlToPdfSafe,
+  resolveAndOptimizeImagesToDataUris,
+} from '@/app/lib/puppeteerPdfRenderer';
 import { hydrateSurveySignaturesFallback } from '@/app/lib/surveySignaturesDb';
 import {
   collectSurveyAttachments,
@@ -21,6 +23,10 @@ import {
   type SurveySpreadsheetSheetPreview,
 } from '@/app/lib/surveyMetadata';
 import { generateSurveyPdfHtml, type SurveyPdfAssets } from './pdfTemplate';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 let cachedAssets: SurveyPdfAssets | null = null;
 
@@ -360,7 +366,6 @@ export async function GET(
   request: NextRequest,
   props: { params: Promise<{ id: string }> | { id: string } }
 ) {
-  let browser: any = null;
   try {
     const user = await getUser();
     if (!user) {
@@ -412,7 +417,7 @@ export async function GET(
     const mimeTypesByUrl = await resolveAmbiguousMimeTypes(survey);
     const { visualAttachments, fileAttachments } = collectSurveyAttachments(survey, mimeTypesByUrl);
     const attachmentPayloads = await prepareAttachmentPayloads(fileAttachments, mimeTypesByUrl);
-    const resolvedImageDataUris = resolveLocalImageDataUris([
+    const resolvedImageDataUris = await resolveAndOptimizeImagesToDataUris([
       ...visualAttachments.map((v) => v.fileUrl),
       survey.salesSignatureUrl,
       survey.projectSignatureUrl,
@@ -426,44 +431,7 @@ export async function GET(
     };
     const htmlContent = generateSurveyPdfHtml(survey, assets);
 
-    const isLocal = process.env.NODE_ENV === 'development';
-
-    browser = await puppeteer.launch({
-      args: isLocal ? ['--no-sandbox', '--disable-setuid-sandbox'] : chromium.args,
-      executablePath: isLocal
-        ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-        : await chromium.executablePath(),
-      headless: true,
-    });
-
-    const page = await browser.newPage();
-
-    await page.setContent(htmlContent, { waitUntil: 'load', timeout: 30000 });
-
-    await page.evaluate(() => document.fonts.ready);
-
-    // Wait for all embedded site photos & image attachments with safety timeout
-    await page.evaluate(async () => {
-      const images = Array.from(document.querySelectorAll('img'));
-      await Promise.all(
-        images.map((img) => {
-          if (img.complete) return Promise.resolve();
-          return new Promise<void>((resolve) => {
-            const timer = setTimeout(() => resolve(), 8000);
-            img.onload = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-            img.onerror = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-          });
-        })
-      );
-    });
-
-    const rawPdfBuffer = await page.pdf({
+    const rawPdfBuffer = await renderHtmlToPdfSafe(htmlContent, {
       format: 'A4',
       printBackground: true,
       preferCSSPageSize: true,
@@ -474,9 +442,6 @@ export async function GET(
         right: '12mm',
       },
     });
-
-    await browser.close();
-    browser = null;
 
     let finalPdfBytes: Uint8Array = rawPdfBuffer;
 
@@ -533,9 +498,6 @@ export async function GET(
     });
   } catch (error: any) {
     console.error('Error generating Survey PDF:', error);
-    if (browser) {
-      await browser.close().catch(() => {});
-    }
     return NextResponse.json(
       { error: 'Failed to generate PDF', details: error.message },
       { status: 500 }

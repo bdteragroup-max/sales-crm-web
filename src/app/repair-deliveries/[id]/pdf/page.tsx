@@ -112,10 +112,10 @@ export default async function DeliveryNotePDF({ params }: { params: Promise<{ id
   const afterPhotos = normalizePhotos(delivery.photosAfter).slice(0, 2);
 
   const deliveryDateFormatted = delivery.deliveryDate
-    ? new Date(delivery.deliveryDate).toLocaleDateString('th-TH')
-    : delivery.createdAt
-      ? new Date(delivery.createdAt).toLocaleDateString('th-TH')
-      : '';
+    ? new Date(delivery.deliveryDate).toLocaleDateString('th-TH', {
+        timeZone: 'Asia/Bangkok',
+      })
+    : '';
 
   const customerDisplay =
     delivery.company && !['TG', 'TE', 'TP'].includes(delivery.company)

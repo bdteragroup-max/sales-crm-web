@@ -92,7 +92,9 @@ export default async function NewCheckReportPage({ searchParams }: NewCheckRepor
         initialActiveBatchIdx={initialActiveBatchIdx}
         users={users}
         companies={initialCompanies}
+        currentUserId={session.id}
         currentUserName={session.fullName || ""}
+        currentUserRole={session.role || ""}
         isEdit={false}
       />
     </main>

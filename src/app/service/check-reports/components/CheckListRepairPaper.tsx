@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { translateReportData } from "@/app/actions/translateReport";
 import { Sparkles, Loader2 } from "lucide-react";
+import CrDocumentHeader from "./CrDocumentHeader";
 
 interface CheckListRepairPaperProps {
   report: any;
@@ -224,41 +225,39 @@ export default function CheckListRepairPaper({
             </div>
           )}
 
-          {/* Header Row for Sheet 1 */}
-          <div className="flex items-center justify-between border-b-2 border-black pb-1.5 mb-2">
-            <div className="flex items-center gap-3">
-              <div className="h-12 w-24 flex items-center justify-start shrink-0">
-                <img
-                  src={logoSrc}
-                  alt={compCode}
-                  className="max-h-12 max-w-full object-contain"
-                />
-              </div>
-              <div>
-                <div className="font-bold text-[12px]">{companyTitle}</div>
-                <div className="text-[9.5px] text-gray-600">
-                  {isEn
-                    ? "Inverter & Drive System Division — Internal Diode & IGBT Inspection"
-                    : "ฝ่ายบริการและตรวจเช็คอินเวอร์เตอร์ — ผลการตรวจวัดไดโอดและไอจีบีที"}
-                </div>
-              </div>
-            </div>
-
-            <div className="text-right text-[10px]">
-              <div className="font-mono font-bold text-[11px] text-black">
-                CR: {report?.crNumber || "-"}
-              </div>
-              <div className="text-[9px] text-gray-600">
-                {brandVal} {cleanModelVal}
-              </div>
-            </div>
-          </div>
-
-          <div className="text-center font-bold text-[12px] mb-1.5">
-            {isEn
-              ? "Inverter Internal Diode & IGBT Measurement Results"
-              : "ผลการตรวจวัดไดโอดภายในตัวเครื่องอินเวอร์เตอร์"}
-          </div>
+          {/* Symmetrical Header Row for Sheet 1 */}
+          <CrDocumentHeader
+            companyCode={compCode}
+            crNumber={report?.crNumber}
+            checkDateStr={checkDateStr}
+            thirdRowLabel={isEn ? "Sheet" : "แผ่นที่"}
+            thirdRowValue={
+              report?.convertedJobNumber
+                ? `${report.convertedJobNumber} (1/2)`
+                : "1 / 2"
+            }
+            lang={lang}
+            compact
+            borderWeight="thick"
+            title={
+              isEn
+                ? "INVERTER INTERNAL DIODE & IGBT MEASUREMENT"
+                : "ผลการตรวจวัดไดโอดภายในตัวเครื่องอินเวอร์เตอร์"
+            }
+            subtitle={
+              [brandVal, cleanModelVal].filter(Boolean).join(" ")
+                ? `${isEn ? "INVERTER MODEL" : "รุ่นอินเวอร์เตอร์"}: ${[
+                    brandVal,
+                    cleanModelVal,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}`
+                : isEn
+                  ? "INVERTER & DRIVE SYSTEM INTERNAL DIODE & IGBT INSPECTION"
+                  : "INVERTER INTERNAL DIODE & IGBT MEASUREMENT REPORT"
+            }
+            className="mb-2"
+          />
 
           {/* TABLE 1: ขั้ว (+) Matching Top Table in Screenshot 3 */}
           <table className="w-full border-collapse border-2 border-black text-[9.5px] text-center mb-2">
@@ -693,54 +692,31 @@ export default function CheckListRepairPaper({
       {/* ================= SHEET 2: CHECK LIST & METER PHOTOS ================= */}
       <div className="check-list-sheet-1 print-page-sheet bg-white border-2 border-black p-6 flex flex-col justify-between box-border min-h-[960px] shadow-sm mt-6 pt-4 print:border-none print:p-0 print:shadow-none print:min-h-0 print:h-auto print:mt-0 print:pt-0 print:block">
         <div>
-          {/* Header Row: Company Title & Document Number (Identical across all forms) */}
-          <div className="flex items-center justify-between border-b-2 border-black pb-2 mb-3">
-            <div className="flex items-center gap-3">
-              <div className="h-14 w-24 flex items-center justify-start shrink-0">
-                <img
-                  src={logoSrc}
-                  alt={compCode}
-                  className="max-h-14 max-w-full object-contain"
-                />
-              </div>
-              <div>
-                <div className="font-bold text-[13px]">{companyTitle}</div>
-                <div className="text-[10px] text-gray-600">
-                  {isEn
-                    ? "Inverter & Drive System Division — Check List Repair & Inspection"
-                    : "ฝ่ายบริการและตรวจเช็คอินเวอร์เตอร์ — รายงานการตรวจเช็คและการซ่อม (Check List Repair)"}
-                </div>
-              </div>
-            </div>
-
-            <div className="text-right">
-              <div className="font-mono font-bold text-[12px] text-black">
-                CR: {report?.crNumber || "-"}
-              </div>
-              {report?.convertedJobNumber && (
-                <div className="text-[10px] font-bold text-gray-700 font-mono">
-                  Ref RO: {report.convertedJobNumber}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Title Matching Screenshot 4 */}
-          <div className="text-center mb-1">
-            <h2 className="text-base font-bold uppercase tracking-wide">
-              CHECK LIST REPAIR
-            </h2>
-            <div className="text-xs text-gray-700">
-              {isEn ? "(Inverter Inspection Report)" : "(รายงานการตรวจเช็คอินเวอร์เตอร์)"}
-            </div>
-          </div>
-
-          {/* Subtext Matching Screenshot 4 */}
-          <div className="text-[11px] text-gray-800 mb-1 font-medium">
-            {isEn
-              ? "Please fill in the complete information in the table"
-              : "กรอกข้อมูลลงในตารางให้ครบถ้วน"}
-          </div>
+          {/* Symmetrical Header Row for Sheet 2 */}
+          <CrDocumentHeader
+            companyCode={compCode}
+            crNumber={report?.crNumber}
+            checkDateStr={checkDateStr}
+            thirdRowLabel={isEn ? "Sheet" : "แผ่นที่"}
+            thirdRowValue={
+              report?.convertedJobNumber
+                ? `${report.convertedJobNumber} (2/2)`
+                : "2 / 2"
+            }
+            lang={lang}
+            compact
+            title={
+              isEn
+                ? "CHECK LIST REPAIR (INVERTER INSPECTION)"
+                : "ใบตรวจเช็คและซ่อมอินเวอร์เตอร์ (CHECK LIST REPAIR)"
+            }
+            subtitle={
+              isEn
+                ? "POWER BOARD, CONTROL BOARD & DC BUS CAPACITOR INSPECTION"
+                : "รายงานการตรวจเช็คพาวเวอร์บอร์ด คอนโทรลบอร์ด และคาปาซิเตอร์"
+            }
+            className="mb-1.5 print:mb-1"
+          />
 
           {/* Top Summary Table matching Screenshot 4 */}
           <table className="w-full border-collapse border border-black text-[9.5px] print:text-[8px] text-center mb-1.5 print:mb-1">

@@ -1995,6 +1995,12 @@ export default function RepairDeliveriesClientPage({
         item={signingItem}
         onClose={() => setSigningItem(null)}
         onSaved={(updated) => {
+          const nextIsoDate =
+            updated.deliveryDate !== undefined
+              ? updated.deliveryDate
+                ? `${updated.deliveryDate}T12:00:00+07:00`
+                : null
+              : undefined;
           setDeliveries((prev) =>
             prev.map((d) =>
               d.id === updated.id
@@ -2006,6 +2012,9 @@ export default function RepairDeliveriesClientPage({
                     nameReceiver: updated.nameReceiver,
                     customerPosition: updated.customerPosition,
                     status: updated.status,
+                    ...(nextIsoDate !== undefined
+                      ? { deliveryDate: nextIsoDate }
+                      : {}),
                   }
                 : d
             )
@@ -2021,6 +2030,9 @@ export default function RepairDeliveriesClientPage({
                     nameReceiver: updated.nameReceiver,
                     customerPosition: updated.customerPosition,
                     status: updated.status,
+                    ...(nextIsoDate !== undefined
+                      ? { deliveryDate: nextIsoDate }
+                      : {}),
                   }
                 : null
             );

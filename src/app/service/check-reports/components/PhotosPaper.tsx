@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import CrDocumentHeader from "./CrDocumentHeader";
 
 interface PhotosPaperProps {
   report: any;
@@ -139,34 +140,24 @@ export default function PhotosPaper({ report, lang = "TH", className = "" }: Pho
       {/* SHEET 1: 8 PRODUCT PHOTOS */}
       <div className="photos-sheet-1 print-page-sheet bg-white border-2 border-black p-6 flex flex-col justify-between box-border min-h-[960px] shadow-sm print:border-none print:p-0 print:shadow-none print:min-h-0 print:h-auto print:block">
         <div>
-          {/* Header Row: Company Title & Document Number (Identical across all forms) */}
-          <div className="flex items-center justify-between border-b-2 border-black pb-2 mb-3">
-            <div className="flex items-center gap-3">
-              <div className="h-14 w-24 flex items-center justify-start shrink-0">
-                <img
-                  src={logoSrc}
-                  alt={compCode}
-                  className="max-h-14 max-w-full object-contain"
-                />
-              </div>
-              <div>
-                <div className="font-bold text-[13px]">{companyTitle}</div>
-                <div className="text-[10px] text-gray-600">
-                  {divisionSubtitle}
-                </div>
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="font-mono font-bold text-[12px] text-black">
-                CR: {report?.crNumber || "-"}
-              </div>
-              {report?.convertedJobNumber && (
-                <div className="text-[10px] font-bold text-gray-700 font-mono">
-                  Ref RO: {report.convertedJobNumber}
-                </div>
-              )}
-            </div>
-          </div>
+          {/* Symmetrical 3-Zone Document Header (Sheet 1) */}
+          <CrDocumentHeader
+            companyCode={compCode}
+            crNumber={report?.crNumber}
+            checkDate={report?.checkDate}
+            refRoNumber={report?.convertedJobNumber}
+            thirdRowLabel={isEn ? "Sheet" : "แผ่นที่"}
+            thirdRowValue={additionalPhotos.length > 0 ? "1 / 2" : "1 / 1"}
+            lang={lang}
+            compact
+            title={
+              isEn
+                ? "PRODUCT CONDITION PHOTOS REPORT"
+                : "รายงานรูปถ่ายสภาพสินค้า (8 ด้าน)"
+            }
+            subtitle={divisionSubtitle}
+            className="mb-2.5 print:mb-2"
+          />
 
           {/* Section Header matching Image 2 */}
           <div className="font-bold text-[12px] bg-[#d9e1f2] border border-black text-center py-1 mb-3 print:mb-2">
@@ -219,29 +210,27 @@ export default function PhotosPaper({ report, lang = "TH", className = "" }: Pho
       {additionalPhotos.length > 0 && (
         <div className="photos-sheet-2 print-page-sheet bg-white border-2 border-black p-6 flex flex-col justify-between box-border min-h-[960px] shadow-sm mt-8 pt-6 print:border-none print:p-0 print:shadow-none print:min-h-0 print:h-auto print:mt-0 print:pt-0 print:block">
           <div>
-            {/* Header Row for Additional Photos Page */}
-            <div className="flex items-center justify-between border-b-2 border-black pb-1.5 mb-2">
-              <div className="flex items-center gap-3">
-                <div className="h-12 w-24 flex items-center justify-start shrink-0">
-                  <img
-                    src={logoSrc}
-                    alt={compCode}
-                    className="max-h-12 max-w-full object-contain"
-                  />
-                </div>
-                <div>
-                  <div className="font-bold text-[12px]">{companyTitle}</div>
-                  <div className="text-[9.5px] text-gray-600">
-                    {divisionSubtitleSheet2}
-                  </div>
-                </div>
-              </div>
-              <div className="text-right text-[10px]">
-                <div className="font-mono font-bold text-[11px] text-black">
-                  CR: {report?.crNumber || "-"}
-                </div>
-              </div>
-            </div>
+            {/* Symmetrical 3-Zone Document Header for Additional Photos Page */}
+            <CrDocumentHeader
+              companyCode={compCode}
+              crNumber={report?.crNumber}
+              checkDate={report?.checkDate}
+              thirdRowLabel={isEn ? "Sheet" : "แผ่นที่"}
+              thirdRowValue={
+                report?.convertedJobNumber
+                  ? `${report.convertedJobNumber} (2/2)`
+                  : "2 / 2"
+              }
+              lang={lang}
+              compact
+              title={
+                isEn
+                  ? "ATTACHED & ADDITIONAL PHOTOS REPORT"
+                  : "เอกสารแนบรูปถ่ายสินค้าเพิ่มเติม"
+              }
+              subtitle={divisionSubtitleSheet2}
+              className="mb-2.5 print:mb-2"
+            />
 
             <div className="font-bold text-[12px] bg-[#d9e1f2] border border-black text-center py-1 mb-3 print:mb-2">
               {isEn ? "ATTACHED & ADDITIONAL PHOTOS" : "รูปภาพแนบเพิ่มเติม"}

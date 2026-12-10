@@ -4,6 +4,11 @@ import prisma from "@/app/lib/db";
 import { revalidatePath } from "next/cache";
 import { getUser } from "@/app/lib/dal";
 import { createRepairOrder } from "@/app/actions/repairOrders";
+import { sendPushToUser } from "@/app/lib/pushNotification";
+import {
+  canUserApproveCheckReport,
+  isSameSignerPerson,
+} from "@/app/lib/checkReportApproval";
 
 export interface DiodeMeasurement {
   // Positive (+) probe to phase terminals
@@ -416,6 +421,18 @@ export async function createInverterCheckReport(formData: InverterCheckReportFor
     revalidatePath("/service/check-reports");
     revalidatePath("/repair-orders");
     revalidatePath("/service/dashboard");
+
+    // Notify designated supervisor if assigned and not yet signed
+    if (formData.approvedByName && !formData.approverSignature) {
+      await notifyDesignatedSupervisorForCr(
+        report.id,
+        report.crNumber,
+        formData.approvedByName,
+        formData.inspectorName || user?.fullName || "ช่างผู้ตรวจเช็ค",
+        user?.id
+      ).catch(() => {});
+    }
+
     const createdDiodeMeta = (report.diodeMeasurement as any) || {};
     const hasInverterInCabinet =
       report.equipmentType === "CONTROL_CABINET"
@@ -590,6 +607,22 @@ export async function createBatchInverterCheckReports(
     revalidatePath("/repair-orders");
     revalidatePath("/service/dashboard");
 
+    if (
+      createdReports.length > 0 &&
+      itemsPayload[0]?.approvedByName &&
+      !itemsPayload[0]?.approverSignature
+    ) {
+      await notifyDesignatedSupervisorForCr(
+        createdReports[0].id,
+        createdReports.length > 1
+          ? `${createdReports[0].crNumber} (${createdReports.length} รายการ)`
+          : createdReports[0].crNumber,
+        itemsPayload[0].approvedByName,
+        itemsPayload[0].inspectorName || user?.fullName || "ช่างผู้ตรวจเช็ค",
+        user?.id
+      ).catch(() => {});
+    }
+
     return {
       success: true,
       data: createdReports,
@@ -677,8 +710,25 @@ export async function updateInverterCheckReport(id: string, formData: InverterCh
 
     revalidatePath("/service/check-reports");
     revalidatePath(`/service/check-reports/${id}`);
+    revalidatePath(`/service/check-reports/${id}/edit`);
+    revalidatePath(`/service/check-reports/${id}/print`);
     revalidatePath("/service/dashboard");
     const updatedDiodeMeta = (updated.diodeMeasurement as any) || {};
+
+    if (
+      updatedDiodeMeta.approvedByName &&
+      !updatedDiodeMeta.approverSignature
+    ) {
+      const actingUser = await getUser().catch(() => null);
+      await notifyDesignatedSupervisorForCr(
+        updated.id,
+        updated.crNumber,
+        updatedDiodeMeta.approvedByName,
+        updated.inspectorName || actingUser?.fullName || "ช่างผู้ตรวจเช็ค",
+        actingUser?.id
+      ).catch(() => {});
+    }
+
     const hasInverterInCabinet =
       updated.equipmentType === "CONTROL_CABINET"
         ? (updatedDiodeMeta.hasInverter !== undefined
@@ -701,6 +751,8 @@ export async function updateInverterCheckReport(id: string, formData: InverterCh
         hasInverterInCabinet,
         approvedByName: updatedDiodeMeta.approvedByName || updated.reportBy || null,
         approvedDate: updatedDiodeMeta.approvedDate || null,
+        inspectorSignature: updatedDiodeMeta.inspectorSignature || null,
+        approverSignature: updatedDiodeMeta.approverSignature || null,
       },
     };
   } catch (error: any) {
@@ -1263,5 +1315,265 @@ export async function getRepairOrderForCheckReport(id: string) {
     return { success: false, error: err.message || "Failed to fetch repair order" };
   }
 }
+
+async function notifyDesignatedSupervisorForCr(
+  reportId: string,
+  crNumberLabel: string,
+  approvedByName: string,
+  inspectorLabel: string,
+  requesterUserId?: string | null
+) {
+  const activeUsers = await prisma.user.findMany({
+    where: { isActive: true },
+    select: { id: true, fullName: true },
+  });
+
+  const targetSupervisor = activeUsers.find((u) =>
+    isSameSignerPerson(u.fullName, approvedByName)
+  );
+  if (!targetSupervisor || targetSupervisor.id === requesterUserId) return;
+
+  const linkUrl = `/service/check-reports/${reportId}/print?approve=1`;
+
+  await prisma.notification.deleteMany({
+    where: {
+      userId: targetSupervisor.id,
+      type: "CR_APPROVAL",
+      linkUrl,
+    },
+  });
+
+  await prisma.notification.create({
+    data: {
+      userId: targetSupervisor.id,
+      title: "รออนุมัติรายงานตรวจเช็ค (CR)",
+      message: `รายงานตรวจเช็คเลขที่ ${crNumberLabel} (โดย ${inspectorLabel}) รอให้คุณกดอนุมัติและลงลายเซ็นหัวหน้างาน`,
+      type: "CR_APPROVAL",
+      linkUrl,
+    },
+  });
+
+  sendPushToUser(targetSupervisor.id, {
+    title: "รออนุมัติรายงานตรวจเช็ค (CR)",
+    body: `รายงาน ${crNumberLabel} รอการกดอนุมัติและลงลายเซ็นหัวหน้างาน`,
+    url: linkUrl,
+    category: "CR_APPROVAL",
+  }).catch(() => {});
+}
+
+/**
+ * Fetches the current user's latest saved signature across:
+ * 1. Previous Check Reports (`diodeMeasurement.approverSignature` or `inspectorSignature`)
+ * 2. Internal Material Requisitions (`approverSignatureUrl` or `requesterSignatureUrl`)
+ * 3. Payment Requests (`supervisor_signature_url` or `approver_signature_url`)
+ */
+export async function getLatestUserApprovalSignature(): Promise<string | null> {
+  try {
+    const session = await getUser();
+    if (!session?.id) return null;
+
+    // 1. Check recent Check Reports signed by this user
+    const recentCrs = await prisma.inverterCheckReport.findMany({
+      orderBy: { updatedAt: "desc" },
+      take: 80,
+      select: {
+        inspectorName: true,
+        reportBy: true,
+        diodeMeasurement: true,
+      },
+    });
+
+    for (const cr of recentCrs) {
+      const dm = (cr.diodeMeasurement as Record<string, any>) || {};
+      const appName = dm.approvedByName || cr.reportBy || "";
+      if (
+        dm.approverSignature &&
+        (dm.approverId === session.id ||
+          isSameSignerPerson(appName, session.fullName))
+      ) {
+        return String(dm.approverSignature);
+      }
+      if (
+        dm.inspectorSignature &&
+        isSameSignerPerson(cr.inspectorName, session.fullName)
+      ) {
+        return String(dm.inspectorSignature);
+      }
+    }
+
+    // 2. Check Internal Material Requisitions (`/requisitions`) approved or requested by this user
+    const lastApprovedReq = await prisma.materialRequisition.findFirst({
+      where: {
+        approverId: session.id,
+        approverSignatureUrl: { not: null },
+      },
+      orderBy: { updatedAt: "desc" },
+      select: { approverSignatureUrl: true },
+    });
+    if (lastApprovedReq?.approverSignatureUrl) {
+      return lastApprovedReq.approverSignatureUrl;
+    }
+
+    const lastRequestedReq = await prisma.materialRequisition.findFirst({
+      where: {
+        requesterId: session.id,
+        requesterSignatureUrl: { not: null },
+      },
+      orderBy: { updatedAt: "desc" },
+      select: { requesterSignatureUrl: true },
+    });
+    if (lastRequestedReq?.requesterSignatureUrl) {
+      return lastRequestedReq.requesterSignatureUrl;
+    }
+
+    // 3. Check Payment Requests (`payment_requests`) supervisor signature
+    const lastPayReq = await prisma.payment_requests
+      .findFirst({
+        where: {
+          supervisor_checked_by: session.fullName,
+          supervisor_signature_url: { not: null },
+        },
+        orderBy: { updated_at: "desc" },
+        select: { supervisor_signature_url: true },
+      })
+      .catch(() => null);
+
+    if (lastPayReq?.supervisor_signature_url) {
+      return lastPayReq.supervisor_signature_url;
+    }
+
+    return null;
+  } catch (err) {
+    console.error("Error fetching latest user approval signature:", err);
+    return null;
+  }
+}
+
+/**
+ * Dedicated Supervisor / Manager Approval & Signature action for Check Reports (CR),
+ * matching the internal requisition (`/requisitions`) approval workflow.
+ */
+export async function approveInverterCheckReport(
+  reportId: string,
+  payload: {
+    approverSignature: string;
+    approvedByName?: string;
+    approvedDate?: string;
+  }
+) {
+  try {
+    const sessionUser = await getUser();
+    if (!sessionUser) {
+      return { success: false, error: "กรุณาเข้าสู่ระบบก่อนอนุมัติรายงาน" };
+    }
+
+    if (!payload.approverSignature || !payload.approverSignature.trim()) {
+      return {
+        success: false,
+        error: "กรุณาลงลายมือชื่อผู้อนุมัติ หรือดึงลายเซ็นเดิมก่อนกดอนุมัติ",
+      };
+    }
+
+    const [dbUser, existing] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: sessionUser.id },
+        select: {
+          id: true,
+          fullName: true,
+          role: true,
+          position: true,
+        },
+      }),
+      prisma.inverterCheckReport.findUnique({
+        where: { id: reportId },
+      }),
+    ]);
+
+    if (!existing) {
+      return { success: false, error: "ไม่พบข้อมูลรายงานตรวจเช็ค (CR)" };
+    }
+
+    const userCtx = {
+      id: dbUser?.id || sessionUser.id,
+      fullName: dbUser?.fullName || sessionUser.fullName,
+      role: dbUser?.role || sessionUser.role,
+      position: dbUser?.position || null,
+    };
+
+    if (!canUserApproveCheckReport(userCtx, existing as any)) {
+      return {
+        success: false,
+        error:
+          "สิทธิ์การอนุมัติสงวนไว้สำหรับหัวหน้างานผู้อนุมัติที่ระบุในรายงาน หรือระดับผู้จัดการเท่านั้น",
+      };
+    }
+
+    const prevDm = (existing.diodeMeasurement as Record<string, any>) || {};
+    const finalApprovedByName =
+      payload.approvedByName?.trim() ||
+      prevDm.approvedByName ||
+      (userCtx.role
+        ? `${userCtx.fullName} (${userCtx.role})`
+        : userCtx.fullName);
+
+    const todayBkk = new Date().toLocaleDateString("en-CA", {
+      timeZone: "Asia/Bangkok",
+    });
+    const finalApprovedDate =
+      payload.approvedDate?.trim() || prevDm.approvedDate || todayBkk;
+
+    const nextDiodeMeasurement: Record<string, any> = {
+      ...prevDm,
+      approverId: userCtx.id,
+      approvedByName: finalApprovedByName,
+      approvedDate: finalApprovedDate,
+      approverSignature: payload.approverSignature,
+      approvedAtIso: new Date().toISOString(),
+    };
+
+    const updated = await prisma.inverterCheckReport.update({
+      where: { id: reportId },
+      data: {
+        diodeMeasurement: nextDiodeMeasurement as any,
+        reportBy: finalApprovedByName,
+      },
+    });
+
+    // Mark related approval notifications as read
+    await prisma.notification
+      .updateMany({
+        where: {
+          type: "CR_APPROVAL",
+          linkUrl: { contains: `/service/check-reports/${reportId}` },
+        },
+        data: { isRead: true },
+      })
+      .catch(() => {});
+
+    revalidatePath("/service/check-reports");
+    revalidatePath(`/service/check-reports/${reportId}`);
+    revalidatePath(`/service/check-reports/${reportId}/edit`);
+    revalidatePath(`/service/check-reports/${reportId}/print`);
+    revalidatePath("/service/dashboard");
+
+    return {
+      success: true,
+      data: {
+        ...updated,
+        approvedByName: finalApprovedByName,
+        approvedDate: finalApprovedDate,
+        inspectorSignature: nextDiodeMeasurement.inspectorSignature || null,
+        approverSignature: payload.approverSignature,
+      },
+    };
+  } catch (err: any) {
+    console.error("Error approving InverterCheckReport:", err);
+    return {
+      success: false,
+      error: err.message || "เกิดข้อผิดพลาดในการอนุมัติและบันทึกลายเซ็น",
+    };
+  }
+}
+
 
 

@@ -2,6 +2,7 @@
 
 import React from "react";
 import { DEFAULT_PANEL_COMPONENTS } from "../lib/crConstants";
+import CrDocumentHeader from "./CrDocumentHeader";
 
 interface CrInspectionPaperProps {
   report: any;
@@ -77,45 +78,16 @@ export default function CrInspectionPaper({
       style={{ boxSizing: "border-box" }}
     >
       <div>
-        {/* Header with Logos & Company info */}
-        <div className="flex items-center justify-between border-b-2 border-black pb-3">
-          <div className="flex items-center gap-2">
-            <img src="/4.png" alt="Tera Group" className="h-12 object-contain" />
-            <img src="/6.png" alt="Tera Electric" className="h-11 object-contain" />
-            <img src="/7.png" alt="Tera Power" className="h-11 object-contain" />
-          </div>
-          <div className="text-right">
-            <div className="text-[11px] font-bold text-gray-800">
-              {report?.companyCode === "TP"
-                ? "บริษัท เทอรา พาวเวอร์ จำกัด"
-                : report?.companyCode === "TE"
-                  ? "บริษัท เทอรา อิเล็คทริค จำกัด"
-                  : "บริษัท เทอรา กรุ้ป จำกัด"}
-            </div>
-            <div className="text-[10px] text-gray-600">
-              ระบบบริหารจัดการงานบริการและตรวจเช็คตู้ควบคุมระบบไฟฟ้า
-            </div>
-          </div>
-        </div>
-
-        {/* Top Right: เลขที่ CR [ 67 ] - [ 10012 ] matching template */}
-        <div className="flex items-center justify-end my-2">
-          <div className="flex items-center gap-1.5 font-bold text-[12px]">
-            <span>เลขที่ CR</span>
-            <span className="inline-block border border-black px-2.5 py-0.5 min-w-[40px] text-center font-mono bg-white">
-              {crPrefix || "-"}
-            </span>
-            <span>-</span>
-            <span className="inline-block border border-black px-3.5 py-0.5 min-w-[70px] text-center font-mono bg-white">
-              {crSuffix || "-"}
-            </span>
-          </div>
-        </div>
-
-        {/* Subtitle: กรอกข้อมูลลงในตารางให้ครบถ้วน */}
-        <div className="text-[12px] font-bold mb-1 text-black">
-          กรอกข้อมูลลงในตารางให้ครบถ้วน
-        </div>
+        {/* Symmetrical 3-Zone ISO Document Header */}
+        <CrDocumentHeader
+          companyCode={report?.companyCode}
+          crNumber={report?.crNumber}
+          checkDateStr={checkDateStr}
+          refRoNumber={report?.convertedJobNumber}
+          title="ใบรายงานตรวจเช็คตู้ควบคุมระบบไฟฟ้า"
+          subtitle="CONTROL CABINET INSPECTION REPORT"
+          className="mb-2.5"
+        />
 
         {/* General Info Grid - 7 Columns matching Excel template */}
         <table className="w-full border-collapse border border-black text-[11px] mb-2">

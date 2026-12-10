@@ -39,7 +39,9 @@ export default async function EditCheckReportPage({
         initialData={report}
         users={users}
         companies={companies}
+        currentUserId={session.id}
         currentUserName={session.fullName || ""}
+        currentUserRole={session.role || ""}
         isEdit={true}
       />
     </main>
