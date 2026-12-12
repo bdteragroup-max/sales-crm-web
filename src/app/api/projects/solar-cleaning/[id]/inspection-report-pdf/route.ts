@@ -47,7 +47,10 @@ export async function GET(
       !canManageSolarCleaningRecord({
         userId: user.id,
         userRole: user.role,
+        userFullName: user.fullName,
         createdById: record.createdById,
+        inspectorNames: record.inspectorNames,
+        inspectorSignerName: record.inspectorSignerName,
       })
     ) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });

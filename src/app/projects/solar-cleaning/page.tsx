@@ -66,6 +66,7 @@ export default async function SolarCleaningListPage() {
             records={records}
             canCreate={canEditSolarCleaningRole(user.role)}
             currentUserId={user.id}
+            currentUserFullName={user.fullName}
             userRole={user.role}
           />
         </div>

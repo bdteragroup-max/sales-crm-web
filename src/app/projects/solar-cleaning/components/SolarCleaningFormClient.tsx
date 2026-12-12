@@ -20,6 +20,7 @@ import {
   DEFAULT_REPORT_TITLE,
   REPORT_MONITORING_OFFLINE_REASON_ELEMENT_ID,
   REPORT_OVERALL_REMARK_ELEMENT_ID,
+  canDeleteSolarCleaningRecord,
   canEditSolarCleaningRole,
   canManageSolarCleaningRecord,
   canSignSolarCleaningAsProjectMgr,
@@ -37,6 +38,7 @@ import {
   toBkkDateInputValue,
   type InspectionPassStatus,
   type SelectableCustomerOption,
+  type SelectableEmployeeOption,
   type SelectableProjectOption,
   type SolarCleaningRecord,
   type SolarCleaningReportData,
@@ -58,6 +60,7 @@ interface SolarCleaningFormClientProps {
   initialRecord?: SolarCleaningRecord | null;
   projects: SelectableProjectOption[];
   customers?: SelectableCustomerOption[];
+  employees?: SelectableEmployeeOption[];
   currentUser: {
     id: string;
     fullName: string;
@@ -94,6 +97,7 @@ export default function SolarCleaningFormClient({
   initialRecord,
   projects,
   customers = [],
+  employees = [],
   currentUser,
   defaultTab = 'precheck',
 }: SolarCleaningFormClientProps) {
@@ -113,14 +117,17 @@ export default function SolarCleaningFormClient({
     ? canManageSolarCleaningRecord({
         userId: currentUser.id,
         userRole: currentUser.role,
+        userFullName: currentUser.fullName,
         createdById: initialRecord.createdById,
+        inspectorNames: initialRecord.inspectorNames,
+        inspectorSignerName: initialRecord.inspectorSignerName,
       })
     : canEditSolarCleaningRole(currentUser.role);
   const canSignPm = canSignSolarCleaningAsProjectMgr(currentUser.role);
   const canSignSm = canSignSolarCleaningAsServiceMgr(currentUser.role);
   const canDelete =
     Boolean(initialRecord) &&
-    canManageSolarCleaningRecord({
+    canDeleteSolarCleaningRecord({
       userId: currentUser.id,
       userRole: currentUser.role,
       createdById: initialRecord?.createdById,
@@ -433,6 +440,9 @@ export default function SolarCleaningFormClient({
             </h1>
             <p className="text-xs text-gray-500 truncate">
               ลูกค้า: {precheck.customerName || '-'} • รูปถ่าย Report {totalPhotos} รูป
+              {precheck.inspectorSignerName || precheck.inspectorNames
+                ? ` • ผู้เข้าตรวจเช็ค: ${precheck.inspectorSignerName || precheck.inspectorNames}`
+                : ''}
               {initialRecord?.createdBy?.fullName
                 ? ` • ผู้สร้าง: ${initialRecord.createdBy.fullName}`
                 : ''}
@@ -577,6 +587,7 @@ export default function SolarCleaningFormClient({
           onChange={(updater) => setPrecheck(updater)}
           projects={projects}
           customers={customerOptions}
+          employees={employees}
           onCustomerAdded={(added) =>
             setCustomerOptions((prev) => {
               const filtered = prev.filter(

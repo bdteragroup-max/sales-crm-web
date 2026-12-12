@@ -22,10 +22,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  canDeleteSolarCleaningRecord,
   canManageSolarCleaningRecord,
   countReportPhotos,
   formatCleaningDateBkk,
   getSolarCleaningStatusMeta,
+  isSolarCleaningInspectorMatch,
   normalizeReportData,
   resolveManagerSignConfig,
   type SolarCleaningRecord,
@@ -37,6 +39,7 @@ interface SolarCleaningListClientProps {
   records: SolarCleaningRecord[];
   canCreate: boolean;
   currentUserId?: string;
+  currentUserFullName?: string;
   userRole: string;
 }
 
@@ -44,6 +47,7 @@ export default function SolarCleaningListClient({
   records,
   canCreate,
   currentUserId,
+  currentUserFullName,
   userRole,
 }: SolarCleaningListClientProps) {
   const router = useRouter();
@@ -86,6 +90,7 @@ export default function SolarCleaningListClient({
         r.customerName.toLowerCase().includes(q) ||
         (r.location || '').toLowerCase().includes(q) ||
         (r.inspectorNames || '').toLowerCase().includes(q) ||
+        (r.inspectorSignerName || '').toLowerCase().includes(q) ||
         (r.createdBy?.fullName || '').toLowerCase().includes(q)
       );
     });
@@ -225,7 +230,7 @@ export default function SolarCleaningListClient({
           </div>
           <div className="text-sm font-bold text-gray-700">ยังไม่มีรายการตรวจเช็คระบบล้างแผงโซลาร์</div>
           <p className="text-xs text-gray-400">
-            กดปุ่ม &quot;สร้างใบตรวจเช็คใหม่&quot; เพื่อเตรียมแบบตรวจเช็คระบบให้ลูกค้าเซ็นและจัดทำ Inspection Report
+            รายการที่คุณสร้างเอง หรือใบงานที่มีชื่อของคุณเป็น &quot;ผู้เข้าตรวจเช็ค (Inspector)&quot; จะแสดงที่นี่โดยอัตโนมัติ
           </p>
         </div>
       ) : (
@@ -256,6 +261,17 @@ export default function SolarCleaningListClient({
                         • {rec.inspectionRound}
                       </span>
                     )}
+                    {currentUserFullName &&
+                      rec.createdById !== currentUserId &&
+                      isSolarCleaningInspectorMatch(
+                        currentUserFullName,
+                        rec.inspectorSignerName,
+                        rec.inspectorNames
+                      ) && (
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          งานที่ได้รับมอบหมายเข้าหน้างาน (Inspector)
+                        </span>
+                      )}
                   </div>
 
                   <Link
@@ -277,6 +293,12 @@ export default function SolarCleaningListClient({
                     <span>
                       <strong>วันที่ตรวจ:</strong> {formatCleaningDateBkk(rec.inspectionDate)}
                     </span>
+                    {(rec.inspectorSignerName || rec.inspectorNames) && (
+                      <span>
+                        <strong>ผู้เข้าตรวจเช็ค:</strong>{' '}
+                        {rec.inspectorSignerName || rec.inspectorNames}
+                      </span>
+                    )}
                     {rec.createdBy?.fullName && (
                       <span>
                         <strong>ผู้สร้าง:</strong> {rec.createdBy.fullName}
@@ -355,6 +377,16 @@ export default function SolarCleaningListClient({
                     ? canManageSolarCleaningRecord({
                       userId: currentUserId,
                       userRole,
+                      userFullName: currentUserFullName,
+                      createdById: rec.createdById,
+                      inspectorNames: rec.inspectorNames,
+                      inspectorSignerName: rec.inspectorSignerName,
+                    })
+                    : true;
+                  const canDeleteThis = currentUserId
+                    ? canDeleteSolarCleaningRecord({
+                      userId: currentUserId,
+                      userRole,
                       createdById: rec.createdById,
                     })
                     : true;
@@ -393,27 +425,27 @@ export default function SolarCleaningListClient({
                       </button>
 
                       {canManageThis && (
-                        <>
-                          <Link
-                            href={`/projects/solar-cleaning/${rec.id}`}
-                            className="h-10 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl bg-gray-900 hover:bg-black text-white text-xs font-bold transition"
-                          >
-                            <Pencil size={13} className="shrink-0" />
-                            <span>แก้ไข</span>
-                          </Link>
+                        <Link
+                          href={`/projects/solar-cleaning/${rec.id}`}
+                          className="h-10 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl bg-gray-900 hover:bg-black text-white text-xs font-bold transition"
+                        >
+                          <Pencil size={13} className="shrink-0" />
+                          <span>แก้ไข</span>
+                        </Link>
+                      )}
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDeleteError(null);
-                              setDeleteTarget(rec);
-                            }}
-                            className="h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-white hover:bg-red-50 border border-red-200 text-red-600 text-xs font-bold cursor-pointer transition"
-                          >
-                            <Trash2 size={14} className="shrink-0" />
-                            <span>ลบ</span>
-                          </button>
-                        </>
+                      {canDeleteThis && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget(rec);
+                          }}
+                          className="h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-white hover:bg-red-50 border border-red-200 text-red-600 text-xs font-bold cursor-pointer transition"
+                        >
+                          <Trash2 size={14} className="shrink-0" />
+                          <span>ลบ</span>
+                        </button>
                       )}
                     </div>
                   );

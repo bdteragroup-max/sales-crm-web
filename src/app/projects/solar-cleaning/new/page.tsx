@@ -7,6 +7,7 @@ import { getUser } from '@/app/lib/dal';
 import { canEditSolarCleaningRole } from '@/app/lib/solarCleaningConfig';
 import {
   getSolarCleaningSelectableCustomers,
+  getSolarCleaningSelectableEmployees,
   getSolarCleaningSelectableProjects,
 } from '@/app/actions/solarCleaning';
 import SolarCleaningFormClient from '../components/SolarCleaningFormClient';
@@ -25,9 +26,10 @@ export default async function NewSolarCleaningPage() {
     redirect('/projects/solar-cleaning');
   }
 
-  const [projects, customers] = await Promise.all([
+  const [projects, customers, employees] = await Promise.all([
     getSolarCleaningSelectableProjects(),
     getSolarCleaningSelectableCustomers(),
+    getSolarCleaningSelectableEmployees(),
   ]);
 
   return (
@@ -43,6 +45,7 @@ export default async function NewSolarCleaningPage() {
           <SolarCleaningFormClient
             projects={projects}
             customers={customers}
+            employees={employees}
             currentUser={{
               id: user.id,
               fullName: user.fullName,

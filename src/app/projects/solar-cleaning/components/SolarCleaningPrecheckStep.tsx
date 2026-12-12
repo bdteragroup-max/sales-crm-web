@@ -18,6 +18,7 @@ import {
   Sparkles,
   Trash2,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -27,6 +28,7 @@ import {
   formatCleaningDateSlashBe,
   type CleaningWorkItem,
   type SelectableCustomerOption,
+  type SelectableEmployeeOption,
   type SelectableProjectOption,
 } from '@/app/lib/solarCleaningConfig';
 import {
@@ -73,6 +75,7 @@ interface SolarCleaningPrecheckStepProps {
   onChange: (updater: (prev: PrecheckStepFormValues) => PrecheckStepFormValues) => void;
   projects: SelectableProjectOption[];
   customers?: SelectableCustomerOption[];
+  employees?: SelectableEmployeeOption[];
   onCustomerAdded?: (customer: SelectableCustomerOption) => void;
   currentUserFullName: string;
   readOnly?: boolean;
@@ -887,11 +890,158 @@ function SearchableCustomerCombobox({
   );
 }
 
+function InspectorEmployeePickerPopover({
+  employees,
+  buttonLabel,
+  selectedNamesText,
+  align = 'right',
+  onSelectEmployee,
+}: {
+  employees: SelectableEmployeeOption[];
+  buttonLabel: string;
+  selectedNamesText?: string;
+  align?: 'left' | 'right';
+  onSelectEmployee: (emp: SelectableEmployeeOption) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useDismissOnOutsideOrEscape(containerRef, isOpen, () => setIsOpen(false));
+
+  const filteredEmployees = useMemo(() => {
+    if (!query.trim()) return employees.slice(0, 80);
+    return employees
+      .filter((emp) =>
+        matchesSearchTokens(
+          `${emp.fullName} ${emp.employeeId || ''} ${emp.role || ''}`,
+          query
+        )
+      )
+      .slice(0, 80);
+  }, [employees, query]);
+
+  if (employees.length === 0) return null;
+
+  return (
+    <div ref={containerRef} className="relative inline-block">
+      <button
+        type="button"
+        onClick={() => {
+          const next = !isOpen;
+          setIsOpen(next);
+          if (next) setTimeout(() => inputRef.current?.focus(), 20);
+        }}
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-red-50 border border-gray-300 hover:border-red-300 text-xs font-bold text-gray-700 hover:text-[#ff2301] transition cursor-pointer shrink-0"
+      >
+        <Users size={12} className="text-[#ff2301]" />
+        <span>{buttonLabel}</span>
+        <ChevronDown
+          size={12}
+          className={`transition-transform ${isOpen ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {isOpen && (
+        <div
+          className={`absolute z-40 mt-1.5 w-72 sm:w-80 bg-white rounded-2xl border border-gray-200 shadow-xl overflow-hidden ${
+            align === 'right' ? 'right-0' : 'left-0'
+          }`}
+        >
+          <div className="p-2.5 bg-gray-50 border-b border-gray-200">
+            <div className="relative">
+              <Search
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+              />
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filteredEmployees.length > 0) {
+                    e.preventDefault();
+                    onSelectEmployee(filteredEmployees[0]);
+                    setIsOpen(false);
+                    setQuery('');
+                  }
+                }}
+                placeholder="ค้นหาชื่อพนักงาน, รหัส, ตำแหน่ง..."
+                className="w-full pl-8 pr-7 py-1.5 bg-white border border-gray-300 rounded-xl text-base sm:text-xs font-medium text-gray-900 outline-none focus:border-[#ff2301]"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    inputRef.current?.focus();
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            <div className="mt-1 text-[10px] text-gray-500 px-1">
+              เลือกจากพนักงานในระบบเพื่อให้บัญชีผู้เข้าตรวจเช็คมองเห็นใบงานอัตโนมัติ
+            </div>
+          </div>
+
+          <div className="max-h-60 overflow-y-auto divide-y divide-gray-100">
+            {filteredEmployees.length === 0 ? (
+              <div className="p-4 text-center text-xs text-gray-400">
+                ไม่พบพนักงานที่ตรงกับ &quot;{query}&quot;
+              </div>
+            ) : (
+              filteredEmployees.map((emp) => {
+                const alreadyIncluded = Boolean(
+                  selectedNamesText &&
+                    selectedNamesText.toLowerCase().includes(emp.fullName.trim().toLowerCase())
+                );
+                return (
+                  <button
+                    key={emp.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectEmployee(emp);
+                      setIsOpen(false);
+                      setQuery('');
+                    }}
+                    className={`w-full px-3 py-2 text-left transition flex items-center justify-between gap-2 cursor-pointer ${
+                      alreadyIncluded ? 'bg-red-50/60' : 'hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-gray-900 truncate">
+                        {emp.fullName}
+                      </div>
+                      <div className="text-[10px] text-gray-500 truncate">
+                        {emp.employeeId ? `${emp.employeeId} • ` : ''}
+                        {emp.role || 'พนักงาน'}
+                      </div>
+                    </div>
+                    {alreadyIncluded && (
+                      <Check size={14} className="text-[#ff2301] shrink-0" />
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function SolarCleaningPrecheckStep({
   value,
   onChange,
   projects,
   customers = [],
+  employees = [],
   onCustomerAdded,
   currentUserFullName,
   readOnly = false,
@@ -1142,25 +1292,55 @@ export default function SolarCleaningPrecheckStep({
             </div>
 
             <div className="space-y-1.5 md:col-span-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="block text-xs font-bold text-gray-700">
                   รายชื่อผู้เข้าตรวจเช็ค (Inspector / ทีมช่างหน้างาน)
                 </label>
-                {!readOnly && currentUserFullName && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChange((prev) => ({
-                        ...prev,
-                        inspectorNames: prev.inspectorNames
-                          ? `${prev.inspectorNames}, ${currentUserFullName}`
-                          : currentUserFullName,
-                      }))
-                    }
-                    className="text-xs font-bold text-[#ff2301] hover:text-red-700 cursor-pointer"
-                  >
-                    + ใส่ชื่อฉัน
-                  </button>
+                {!readOnly && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <InspectorEmployeePickerPopover
+                      employees={employees}
+                      buttonLabel="เลือกพนักงาน"
+                      selectedNamesText={value.inspectorNames}
+                      align="right"
+                      onSelectEmployee={(emp) =>
+                        onChange((prev) => {
+                          const existingList = prev.inspectorNames
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          const hasAlready = existingList.some(
+                            (name) => name.toLowerCase() === emp.fullName.trim().toLowerCase()
+                          );
+                          const nextList = hasAlready
+                            ? existingList
+                            : [...existingList, emp.fullName.trim()];
+                          return {
+                            ...prev,
+                            inspectorNames: nextList.join(', '),
+                            inspectorSignerName:
+                              prev.inspectorSignerName.trim() || emp.fullName.trim(),
+                          };
+                        })
+                      }
+                    />
+                    {currentUserFullName && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange((prev) => ({
+                            ...prev,
+                            inspectorNames: prev.inspectorNames
+                              ? `${prev.inspectorNames}, ${currentUserFullName}`
+                              : currentUserFullName,
+                          }))
+                        }
+                        className="text-xs font-bold text-[#ff2301] hover:text-red-700 cursor-pointer"
+                      >
+                        + ใส่ชื่อฉัน
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               <input
@@ -1168,7 +1348,7 @@ export default function SolarCleaningPrecheckStep({
                 disabled={readOnly}
                 value={value.inspectorNames}
                 onChange={(e) => onChange((prev) => ({ ...prev, inspectorNames: e.target.value }))}
-                placeholder="ระบุรายชื่อช่าง/วิศวกรที่เข้าหน้างาน"
+                placeholder="ระบุรายชื่อช่าง/วิศวกรที่เข้าหน้างาน (คั่นด้วยเครื่องหมายจุลภาค , หากมีหลายคน)"
                 className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-base sm:text-sm focus:ring-2 focus:ring-[#ff2301]/20 focus:border-[#ff2301] outline-none"
               />
             </div>
@@ -1502,7 +1682,7 @@ export default function SolarCleaningPrecheckStep({
               title="ผู้เข้าตรวจเช็ค (Inspector)"
               subtitle="ลายเซ็นหัวหน้าทีม / ช่างผู้เข้าตรวจเช็ค"
               signerName={value.inspectorSignerName || value.inspectorNames || currentUserFullName}
-              savedKeyName={value.inspectorSignerName || currentUserFullName}
+              savedKeyName={currentUserFullName}
               value={value.inspectorSignUrl}
               readOnly={readOnly}
               accentColor="slate"
@@ -1511,6 +1691,36 @@ export default function SolarCleaningPrecheckStep({
               }
             />
             <div className="space-y-2 pt-1">
+              {!readOnly && employees.length > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-gray-500">
+                    ผู้รับผิดชอบเข้าหน้างาน:
+                  </span>
+                  <InspectorEmployeePickerPopover
+                    employees={employees}
+                    buttonLabel="เลือกชื่อผู้เข้าตรวจเช็ค"
+                    selectedNamesText={value.inspectorSignerName}
+                    align="right"
+                    onSelectEmployee={(emp) =>
+                      onChange((prev) => {
+                        const cleanEmpName = emp.fullName.trim();
+                        const hasInTeam = prev.inspectorNames
+                          .toLowerCase()
+                          .includes(cleanEmpName.toLowerCase());
+                        return {
+                          ...prev,
+                          inspectorSignerName: cleanEmpName,
+                          inspectorNames: !prev.inspectorNames.trim()
+                            ? cleanEmpName
+                            : hasInTeam
+                            ? prev.inspectorNames
+                            : `${prev.inspectorNames}, ${cleanEmpName}`,
+                        };
+                      })
+                    }
+                  />
+                </div>
+              )}
               <input
                 type="text"
                 disabled={readOnly}

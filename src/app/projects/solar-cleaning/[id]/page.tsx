@@ -9,6 +9,7 @@ import { canAccessSolarCleaningRole } from '@/app/lib/solarCleaningConfig';
 import {
   getSolarCleaningById,
   getSolarCleaningSelectableCustomers,
+  getSolarCleaningSelectableEmployees,
   getSolarCleaningSelectableProjects,
 } from '@/app/actions/solarCleaning';
 import SolarCleaningFormClient from '../components/SolarCleaningFormClient';
@@ -32,10 +33,11 @@ export default async function SolarCleaningDetailPage(props: {
 
   const params = await props.params;
   const searchParams = props.searchParams ? await props.searchParams : {};
-  const [res, projects, customers] = await Promise.all([
+  const [res, projects, customers, employees] = await Promise.all([
     getSolarCleaningById(params.id),
     getSolarCleaningSelectableProjects(),
     getSolarCleaningSelectableCustomers(),
+    getSolarCleaningSelectableEmployees(),
   ]);
 
   if (!res.success || !res.data) {
@@ -79,6 +81,7 @@ export default async function SolarCleaningDetailPage(props: {
             initialRecord={res.data}
             projects={projects}
             customers={customers}
+            employees={employees}
             currentUser={{
               id: user.id,
               fullName: user.fullName,

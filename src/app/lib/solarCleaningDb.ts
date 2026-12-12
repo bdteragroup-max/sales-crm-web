@@ -287,12 +287,27 @@ const RAW_SELECT_JOIN = `
 `;
 
 export async function dbListSolarCleaningInspections(
-  filters?: { createdById?: string },
+  filters?: { createdById?: string; inspectorKeywords?: string[] },
   client: PrismaDelegateClient = prisma
 ): Promise<SolarCleaningRecord[]> {
+  const cleanKeywords = (filters?.inspectorKeywords || [])
+    .map((k) => k.trim())
+    .filter((k) => k.length >= 2);
+
   if (hasDelegate(client)) {
+    const orClauses: Prisma.SolarCleaningInspectionWhereInput[] = [];
+    if (filters?.createdById) {
+      orClauses.push({ createdById: filters.createdById });
+    }
+    for (const kw of cleanKeywords) {
+      orClauses.push(
+        { inspectorSignerName: { contains: kw, mode: 'insensitive' } },
+        { inspectorNames: { contains: kw, mode: 'insensitive' } }
+      );
+    }
+
     const rows = await client.solarCleaningInspection.findMany({
-      where: filters?.createdById ? { createdById: filters.createdById } : undefined,
+      where: orClauses.length > 0 ? { OR: orClauses } : undefined,
       include: {
         createdBy: { select: { id: true, fullName: true, role: true } },
         projectMgrUser: { select: { id: true, fullName: true, role: true } },
@@ -312,14 +327,31 @@ export async function dbListSolarCleaningInspections(
     return rows.map(serializePrismaRow);
   }
 
-  const rows = filters?.createdById
-    ? await client.$queryRawUnsafe<RawInspectionRow[]>(
-        `${RAW_SELECT_JOIN} WHERE s."created_by_id" = $1 ORDER BY s."inspection_date" DESC, s."created_at" DESC`,
-        filters.createdById
-      )
-    : await client.$queryRawUnsafe<RawInspectionRow[]>(
-        `${RAW_SELECT_JOIN} ORDER BY s."inspection_date" DESC, s."created_at" DESC`
-      );
+  if (filters?.createdById || cleanKeywords.length > 0) {
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
+    if (filters?.createdById) {
+      params.push(filters.createdById);
+      conditions.push(`s."created_by_id" = $${params.length}`);
+    }
+    for (const kw of cleanKeywords) {
+      params.push(`%${kw}%`);
+      const idx = params.length;
+      conditions.push(`COALESCE(s."inspector_signer_name", '') ILIKE $${idx}`);
+      conditions.push(`COALESCE(s."inspector_names", '') ILIKE $${idx}`);
+    }
+
+    const rows = await client.$queryRawUnsafe<RawInspectionRow[]>(
+      `${RAW_SELECT_JOIN} WHERE (${conditions.join(' OR ')}) ORDER BY s."inspection_date" DESC, s."created_at" DESC`,
+      ...params
+    );
+    return rows.map(mapRawRowToRecord);
+  }
+
+  const rows = await client.$queryRawUnsafe<RawInspectionRow[]>(
+    `${RAW_SELECT_JOIN} ORDER BY s."inspection_date" DESC, s."created_at" DESC`
+  );
   return rows.map(mapRawRowToRecord);
 }
 

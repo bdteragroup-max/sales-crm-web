@@ -406,6 +406,13 @@ export interface SelectableCustomerOption {
   contactName: string;
 }
 
+export interface SelectableEmployeeOption {
+  id: string;
+  employeeId?: string | null;
+  fullName: string;
+  role?: string | null;
+}
+
 export const DEFAULT_REPORT_TITLE =
   'รายงานการบำรุงรักษาและตรวจเช็คระบบผลิตไฟฟ้าจากพลังงานแสงอาทิตย์';
 
@@ -1179,10 +1186,140 @@ export function canEditSolarCleaningRole(role?: string | null): boolean {
   return canAccessSolarCleaningRole(role);
 }
 
+const PERSON_HONORIFIC_PREFIX_RE =
+  /^(?:ว่าที่ร้อยตรี|ว่าที่ร้อยโท|ว่าที่ร้อยเอก|ว่าที่\s*ร\.?\s*ต\.?|ว่าที่\s*ร\.?\s*ท\.?|ว่าที่\s*ร\.?\s*อ\.?|นางสาว|น\.?\s*ส\.?|นาย|นาง|คุณ|ดร\.?|ผศ\.?|รศ\.?|ศ\.?|ช่าง|หัวหน้า|พี่|mr\.?|mrs\.?|ms\.?|miss|eng\.?)\s*/iu;
+
+function normalizePersonNameForInspectorMatch(raw?: string | null): {
+  fullCompact: string;
+  bareCompact: string;
+  tokens: string[];
+} {
+  const withoutParens = String(raw || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/^\s*\d+[.)]\s*/g, ' ')
+    .trim()
+    .toLowerCase();
+
+  if (!withoutParens) {
+    return { fullCompact: '', bareCompact: '', tokens: [] };
+  }
+
+  let stripped = withoutParens.replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < 2; i++) {
+    const next = stripped.replace(PERSON_HONORIFIC_PREFIX_RE, '').trim();
+    if (next === stripped) break;
+    stripped = next;
+  }
+
+  const fullCompact = withoutParens.replace(/[\s.\-_]+/g, '');
+  const bareCompact = stripped.replace(/[\s.\-_]+/g, '');
+  const tokens = stripped
+    .split(/[\s.\-_]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+
+  return { fullCompact, bareCompact, tokens };
+}
+
 /**
- * Record-level permission check for reading detail, editing, deleting, and PDF export.
+ * Extracts clean search keywords (e.g. first name / last name without honorific prefix)
+ * from a user's fullName so SQL `ILIKE` matches both `"นายพลพจน์..."` and `"นาย พลพจน์..."`.
+ */
+export function extractInspectorSearchKeywords(userFullName?: string | null): string[] {
+  const norm = normalizePersonNameForInspectorMatch(userFullName);
+  if (norm.tokens.length > 0) {
+    return Array.from(new Set(norm.tokens.filter((t) => t.length >= 2))).slice(0, 3);
+  }
+  if (norm.bareCompact.length >= 3) {
+    return [norm.bareCompact];
+  }
+  return [];
+}
+
+/**
+ * Checks whether `userFullName` matches the assigned Inspector (`inspectorSignerName`
+ * or any member listed in `inspectorNames`), tolerating spacing differences after Thai
+ * prefixes (e.g. `"นายพลพจน์ มะณีออน"` vs `"นาย พลพจน์ มะณีออน"`) and role suffixes.
+ */
+export function isSolarCleaningInspectorMatch(
+  userFullName?: string | null,
+  inspectorSignerName?: string | null,
+  inspectorNames?: string | null
+): boolean {
+  const userNorm = normalizePersonNameForInspectorMatch(userFullName);
+  if (userNorm.bareCompact.length < 4) {
+    return false;
+  }
+
+  const rawSources = [inspectorSignerName, inspectorNames].filter(
+    (s): s is string => typeof s === 'string' && s.trim().length > 0
+  );
+  if (rawSources.length === 0) return false;
+
+  for (const src of rawSources) {
+    const candidates = src
+      .split(/[,;/|\r\n]+|\s+(?:และ|&|\+)\s+|\b\d+\.\s*/u)
+      .map((part) => part.trim())
+      .filter(Boolean);
+
+    for (const candidate of candidates) {
+      const candNorm = normalizePersonNameForInspectorMatch(candidate);
+      if (candNorm.bareCompact.length < 4) continue;
+
+      if (
+        candNorm.bareCompact === userNorm.bareCompact ||
+        (candNorm.fullCompact.length >= 5 && candNorm.fullCompact === userNorm.fullCompact)
+      ) {
+        return true;
+      }
+
+      // Handle space-only separated multi-person strings when user has first+last name
+      if (
+        (userNorm.tokens.length >= 2 || userNorm.bareCompact.length >= 8) &&
+        candNorm.bareCompact.includes(userNorm.bareCompact)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Record-level permission check for reading detail, editing, signing, uploading photos, and PDF export.
+ * Open to full-visibility roles, the record creator, AND the assigned on-site Inspector.
  */
 export function canManageSolarCleaningRecord(params: {
+  userId?: string | null;
+  userRole?: string | null;
+  userFullName?: string | null;
+  createdById?: string | null;
+  inspectorNames?: string | null;
+  inspectorSignerName?: string | null;
+}): boolean {
+  if (!params.userId || !canAccessSolarCleaningRole(params.userRole)) {
+    return false;
+  }
+  if (canViewAllSolarCleaningRole(params.userRole)) {
+    return true;
+  }
+  if (params.createdById && params.createdById === params.userId) {
+    return true;
+  }
+  return isSolarCleaningInspectorMatch(
+    params.userFullName,
+    params.inspectorSignerName,
+    params.inspectorNames
+  );
+}
+
+/**
+ * Record-level permission check for deleting a document (restricted to full-visibility
+ * roles and the document creator).
+ */
+export function canDeleteSolarCleaningRecord(params: {
   userId?: string | null;
   userRole?: string | null;
   createdById?: string | null;

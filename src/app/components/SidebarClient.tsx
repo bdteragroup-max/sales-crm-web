@@ -150,6 +150,7 @@ const serviceNav = [
   { icon: Calculator, label: 'ประเมินราคางานซ่อม/ประกอบ', href: '/service/estimations' },
   { icon: UserSquare, label: 'งานของฉัน', href: '/service/my-tasks' },
   { icon: CalendarDays, label: 'ตารางงานช่าง (Technician Tasks)', href: '/technician/schedule' },
+  { icon: ClipboardCheck, label: 'ล้างแผง & ตรวจเช็คระบบ (Inspection)', href: '/projects/solar-cleaning' },
   { icon: Calendar, label: 'ตารางงานเซอร์วิส', href: '/service/schedules' },
   { icon: Kanban, label: 'กระดานงาน (Kanban)', href: '/marketing/kanban' },
   { icon: Package, label: 'ใบส่งคืนสินค้า', href: '/service/goods-returns' },
@@ -168,6 +169,7 @@ const technicianNav = [
   { icon: ShieldAlert, label: 'รายการแจ้งเคลม (Claims)', href: '/service/claims' },
   { icon: ClipboardCheck, label: 'ตรวจเช็ค & Fault Report (CR)', href: '/service/check-reports' },
   { icon: Sun, label: 'รายงาน Sunways (Inverter)', href: '/service/sunways-reports' },
+  { icon: ClipboardCheck, label: 'ล้างแผง & ตรวจเช็คระบบ (Inspection)', href: '/projects/solar-cleaning' },
   { icon: FileSignature, label: 'ใบส่งมอบงาน', href: '/repair-deliveries' },
   { icon: CalendarDays, label: 'ตารางงานช่าง (Technician Tasks)', href: '/technician/schedule' },
   { icon: Building2, label: 'งานซ่อมสถานที่ (Facility Repairs)', href: '/technician/facility-repairs' },
@@ -372,12 +374,7 @@ export default function SidebarClient(props: SidebarProps) {
   } else if (isProjectAdminUserRole(props.userRole)) {
     nav = projectAdminNav;
   } else if (isTechnician) {
-    nav = canSignSolarCleaningAsServiceMgr(props.userRole)
-      ? [
-        ...technicianNav,
-        { icon: ClipboardCheck, label: 'ล้างแผง & ตรวจเช็คระบบ (Inspection)', href: '/projects/solar-cleaning' },
-      ]
-      : technicianNav;
+    nav = technicianNav;
   } else if (roleStr === 'อื่นๆ' || roleStr.includes('service') || roleStr.includes('บริการ') || roleStr.includes('ซ่อม') || roleStr.includes('เซอร์วิส')) {
     nav = serviceNav; // Service / non-sales departments see repair orders
     if (roleStr.includes('mgr') || roleStr.includes('manager')) {

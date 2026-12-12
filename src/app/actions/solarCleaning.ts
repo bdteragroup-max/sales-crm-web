@@ -8,12 +8,14 @@ import {
   DEFAULT_REPORT_TITLE,
   areManagerSignaturesComplete,
   canAccessSolarCleaningRole,
+  canDeleteSolarCleaningRecord,
   canEditSolarCleaningRole,
   canManageSolarCleaningRecord,
   canSignSolarCleaningAsProjectMgr,
   canSignSolarCleaningAsServiceMgr,
   canViewAllSolarCleaningRole,
   deriveSolarCleaningStatus,
+  extractInspectorSearchKeywords,
   findMissingReportPhotoNotes,
   getNeededManagerSigners,
   isMonitoringOfflineReasonMissing,
@@ -25,6 +27,7 @@ import {
   type CleaningWorkItem,
   type InspectionPassStatus,
   type SelectableCustomerOption,
+  type SelectableEmployeeOption,
   type SolarCleaningRecord,
   type SolarCleaningReportData,
 } from '@/app/lib/solarCleaningConfig';
@@ -166,10 +169,28 @@ export async function listSolarCleaningInspections(): Promise<{
     }
 
     const canViewAll = canViewAllSolarCleaningRole(user.role);
+    const inspectorKeywords = canViewAll ? [] : extractInspectorSearchKeywords(user.fullName);
     const rows = await dbListSolarCleaningInspections(
-      canViewAll ? undefined : { createdById: user.id }
+      canViewAll
+        ? undefined
+        : {
+            createdById: user.id,
+            inspectorKeywords,
+          }
     );
-    return { success: true, data: rows };
+    const visibleRows = canViewAll
+      ? rows
+      : rows.filter((row) =>
+          canManageSolarCleaningRecord({
+            userId: user.id,
+            userRole: user.role,
+            userFullName: user.fullName,
+            createdById: row.createdById,
+            inspectorNames: row.inspectorNames,
+            inspectorSignerName: row.inspectorSignerName,
+          })
+        );
+    return { success: true, data: visibleRows };
   } catch (err: unknown) {
     console.error('listSolarCleaningInspections error:', err);
     return { success: false, error: err instanceof Error ? err.message : 'Database error' };
@@ -194,15 +215,45 @@ export async function getSolarCleaningById(id: string): Promise<{
       !canManageSolarCleaningRecord({
         userId: user.id,
         userRole: user.role,
+        userFullName: user.fullName,
         createdById: row.createdById,
+        inspectorNames: row.inspectorNames,
+        inspectorSignerName: row.inspectorSignerName,
       })
     ) {
-      return { success: false, error: 'คุณสามารถดูได้เฉพาะเอกสารที่สร้างเองเท่านั้น' };
+      return {
+        success: false,
+        error: 'คุณสามารถดูได้เฉพาะเอกสารที่คุณสร้างหรือมีชื่อเป็นผู้เข้าตรวจเช็ค (Inspector) เท่านั้น',
+      };
     }
     return { success: true, data: row };
   } catch (err: unknown) {
     console.error('getSolarCleaningById error:', err);
     return { success: false, error: err instanceof Error ? err.message : 'Database error' };
+  }
+}
+
+export async function getSolarCleaningSelectableEmployees(): Promise<SelectableEmployeeOption[]> {
+  try {
+    const user = await getUser();
+    if (!user || !canAccessSolarCleaningRole(user.role)) return [];
+
+    const users = await prisma.user.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        employeeId: true,
+        fullName: true,
+        role: true,
+      },
+      orderBy: { fullName: 'asc' },
+      take: 1000,
+    });
+
+    return users.filter((u) => Boolean(u.fullName?.trim()));
+  } catch (err) {
+    console.error('getSolarCleaningSelectableEmployees error:', err);
+    return [];
   }
 }
 
@@ -688,10 +739,16 @@ export async function updateSolarCleaningInspection(
       !canManageSolarCleaningRecord({
         userId: user.id,
         userRole: user.role,
+        userFullName: user.fullName,
         createdById: existing.createdById,
+        inspectorNames: existing.inspectorNames,
+        inspectorSignerName: existing.inspectorSignerName,
       })
     ) {
-      return { success: false, error: 'คุณสามารถแก้ไขได้เฉพาะเอกสารที่สร้างเองเท่านั้น' };
+      return {
+        success: false,
+        error: 'คุณสามารถแก้ไขได้เฉพาะเอกสารที่คุณสร้างหรือมีชื่อเป็นผู้เข้าตรวจเช็ค (Inspector) เท่านั้น',
+      };
     }
 
     const projectName = (input.projectName || '').trim();
@@ -962,7 +1019,7 @@ export async function deleteSolarCleaningInspection(
     if (!existing) return { success: false, error: 'ไม่พบเอกสาร' };
 
     if (
-      !canManageSolarCleaningRecord({
+      !canDeleteSolarCleaningRecord({
         userId: user.id,
         userRole: user.role,
         createdById: existing.createdById,
