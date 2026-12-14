@@ -3,6 +3,7 @@
 import { getUser } from '@/app/lib/dal'
 import prisma from '@/app/lib/db'
 import { isSamePersonName } from '@/app/lib/personName'
+import { areAllPaymentTasksFullyCompleted, resolveQuotationAmountBeforeVat } from '@/app/lib/accounting-reconciliation'
 import { isMarketingManager } from '@/app/lib/roleHelper'
 import { getPreviousCalendarMonthBangkok } from '@/app/lib/cronAuth'
 
@@ -174,8 +175,8 @@ export async function awardGoldOnDealClosed(quotationId: string, goldCoinTypeId:
       }
 
       const tasks = job.paymentTasks || [];
-      const hasPaymentTasks = tasks.length > 0;
-      const allInstallmentsVerified = hasPaymentTasks && tasks.every(t => t.status === 'ตรวจสอบและบันทึกแล้ว');
+      const expectedBeforeVat = resolveQuotationAmountBeforeVat(quotation);
+      const allInstallmentsVerified = areAllPaymentTasksFullyCompleted(tasks, expectedBeforeVat);
       const isPaymentComplete = job.paymentStatus === 'paid' && allInstallmentsVerified;
 
       if (!isPaymentComplete) {
@@ -240,6 +241,60 @@ export async function awardGoldOnDealClosed(quotationId: string, goldCoinTypeId:
   } catch (error) {
     console.error('Failed to award gold on deal closed:', error);
     return { success: false, error: 'Failed to award gold' };
+  }
+}
+
+export async function revokeDealClosedGoldIfReopened(
+  quotationId: string,
+  goldCoinTypeId: string = "GOLD"
+) {
+  try {
+    let revokedTotal = 0;
+    await prisma.$transaction(async (tx) => {
+      const ledgers = await tx.coin_ledgers.findMany({
+        where: {
+          source_key: {
+            in: [
+              `deal_closed:${quotationId}:sales`,
+              `deal_closed:${quotationId}:manager`,
+            ],
+          },
+        },
+      });
+      if (ledgers.length === 0) return;
+
+      for (const ledger of ledgers) {
+        const amt = Number(ledger.amount) || 0;
+        if (amt > 0 && ledger.emp_id) {
+          const existingBalance = await tx.employee_coins.findUnique({
+            where: {
+              emp_id_coin_type_id: {
+                emp_id: ledger.emp_id,
+                coin_type_id: ledger.coin_type_id || goldCoinTypeId,
+              },
+            },
+          });
+          if (existingBalance) {
+            const nextBal = Math.max(0, (Number(existingBalance.balance) || 0) - amt);
+            await tx.employee_coins.update({
+              where: {
+                emp_id_coin_type_id: {
+                  emp_id: ledger.emp_id,
+                  coin_type_id: ledger.coin_type_id || goldCoinTypeId,
+                },
+              },
+              data: { balance: nextBal },
+            });
+          }
+          revokedTotal += amt;
+        }
+        await tx.coin_ledgers.delete({ where: { id: ledger.id } });
+      }
+    });
+    return { success: true, revokedTotal };
+  } catch (error) {
+    console.error('Failed to revoke premature deal_closed gold coins:', error);
+    return { success: false, revokedTotal: 0 };
   }
 }
 

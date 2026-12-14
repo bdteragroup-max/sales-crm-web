@@ -61,6 +61,7 @@ import {
   AccountingDocType,
   AccountingStepLogLike,
   AccountingTaxDocument,
+  areAllPaymentTasksFullyCompleted,
   evaluateAccountingAmountReconciliation,
   evaluatePaymentTasksLinkState,
   extractAccountingDocsFromPaymentTasks,
@@ -68,6 +69,7 @@ import {
   findCompletedAccountingStepLog,
   mergeAccountingTaxDocuments,
   parseAccountingTaxDocuments,
+  resolveQuotationAmountBeforeVat,
 } from "@/app/lib/accounting-reconciliation";
 import {
   deduplicatePersonNames,
@@ -161,7 +163,7 @@ function JobDetailModal({
   jobId: string,
   onClose: () => void,
   onConfirmPayment: (id: string, status: string, note: string, invoiceNumber?: string, invoiceDate?: string) => Promise<any> | void,
-  onRecordDeposit: (id: string, amount: number, note: string) => Promise<any> | void,
+  onRecordDeposit: (id: string, amount: number, note: string, invoiceNumber?: string | null, invoiceDate?: string | null) => Promise<any> | void,
   onUpdateCreditType: (id: string, creditType: string) => void,
   onTasksUpdated?: (jobId: string, tasks: any[], updatedJob?: any) => void,
   onAccountingVerified?: (jobId: string, updatedJob: any) => void,
@@ -172,7 +174,11 @@ function JobDetailModal({
   const [showDepositModal, setShowDepositModal] = useState<string | null>(null);
   const [depositAmount, setDepositAmount] = useState('');
   const [depositNote, setDepositNote] = useState('');
+  const [depositInvoiceNumber, setDepositInvoiceNumber] = useState('');
+  const [depositInvoiceDate, setDepositInvoiceDate] = useState('');
   const [confirmPaymentModal, setConfirmPaymentModal] = useState<{ id: string, status: string } | null>(null);
+  const [confirmMode, setConfirmMode] = useState<'FULL' | 'DEPOSIT'>('FULL');
+  const [confirmDepositAmount, setConfirmDepositAmount] = useState('');
   const [isSubmittingConfirm, setIsSubmittingConfirm] = useState(false);
   const [paymentNote, setPaymentNote] = useState('');
   const [acctVerifiedAmountInput, setAcctVerifiedAmountInput] = useState<string>('');
@@ -800,7 +806,7 @@ function JobDetailModal({
                           )}
                         </p>
                       </div>
-                      {!ptIsCompleted && (
+                      {!ptIsCompleted ? (
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
@@ -830,7 +836,13 @@ function JobDetailModal({
                             <button
                               type="button"
                               disabled={isPending}
-                              onClick={() => setShowDepositModal(pt.id)}
+                              onClick={() => {
+                                setDepositAmount('');
+                                setDepositNote(pt.note || '');
+                                setDepositInvoiceNumber(pt.invoiceNumber || '');
+                                setDepositInvoiceDate(pt.invoiceDate ? new Date(pt.invoiceDate).toISOString().slice(0, 10) : '');
+                                setShowDepositModal(pt.id);
+                              }}
                               className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-emerald-600 hover:bg-emerald-50 text-emerald-700 text-xs font-bold rounded-xl transition-colors shadow-sm disabled:opacity-50"
                             >
                               บันทึกเงินมัดจำ
@@ -846,6 +858,8 @@ function JobDetailModal({
                                 (paymentTasks || []).length,
                                 data?.stepLogs
                               );
+                              setConfirmMode('FULL');
+                              setConfirmDepositAmount(pt.paidAmount ? String(pt.paidAmount) : '');
                               setInvoiceNumber(prefill.invoiceNumber);
                               setInvoiceDate(prefill.invoiceDate);
                               setPaymentNote('');
@@ -855,6 +869,67 @@ function JobDetailModal({
                           >
                             {isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 size={13} />}
                             ยืนยันรับเงิน
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => {
+                              const rawInv = String(pt.invoiceNumber || '').trim();
+                              const looksLikeAmount = /^\d{3,}(\.\d{1,2})?$/.test(rawInv);
+                              setDepositAmount(
+                                pt.paidAmount && Number(pt.paidAmount) > 0
+                                  ? String(pt.paidAmount)
+                                  : looksLikeAmount
+                                  ? rawInv
+                                  : ''
+                              );
+                              setDepositNote(pt.note || '');
+                              setDepositInvoiceNumber(looksLikeAmount ? '' : rawInv);
+                              setDepositInvoiceDate(
+                                pt.invoiceDate ? new Date(pt.invoiceDate).toISOString().slice(0, 10) : ''
+                              );
+                              setShowDepositModal(pt.id);
+                            }}
+                            className="flex items-center gap-1 px-2.5 py-1.5 bg-white border border-blue-300 hover:bg-blue-50 text-blue-700 text-xs font-bold rounded-xl transition-colors shadow-sm disabled:opacity-50"
+                            title="เปลี่ยนสถานะกลับเป็นรับเฉพาะเงินมัดจำ (เปิดงานบัญชีใหม่)"
+                          >
+                            <RotateCcw size={12} />
+                            เปลี่ยนเป็นเงินมัดจำ
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={async () => {
+                              const confirmUndo = await Swal.fire({
+                                icon: 'warning',
+                                title: 'ยกเลิกการยืนยันรับเงินงวดนี้?',
+                                text: 'สถานะงวดจะกลับเป็น "รอดำเนินการ" และระบบจะเปิดสถานะงานบัญชีกลับมาเป็นยังไม่ปิดจบงาน',
+                                showCancelButton: true,
+                                confirmButtonColor: '#e11d48',
+                                cancelButtonColor: '#64748b',
+                                confirmButtonText: 'ยืนยันยกเลิก',
+                                cancelButtonText: 'ปิด',
+                              });
+                              if (!confirmUndo.isConfirmed) return;
+                              const res = await onConfirmPayment(pt.id, 'รอดำเนินการ', pt.note || '', pt.invoiceNumber || '', '');
+                              if ((res as any)?.success) {
+                                const updatedRes = res as any;
+                                setData((prev: any) => ({
+                                  ...prev,
+                                  job: updatedRes.job ? { ...prev?.job, ...updatedRes.job } : prev?.job,
+                                  paymentTasks: Array.isArray(updatedRes.paymentTasks) ? updatedRes.paymentTasks : prev?.paymentTasks,
+                                  stepLogs: Array.isArray(updatedRes.stepLogs) ? updatedRes.stepLogs : prev?.stepLogs,
+                                  awardedGold: typeof updatedRes.awardedGold === 'number' ? updatedRes.awardedGold : prev?.awardedGold,
+                                }));
+                              }
+                            }}
+                            className="flex items-center gap-1 px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-600 text-xs font-semibold rounded-xl transition-colors shadow-sm disabled:opacity-50"
+                            title="ย้อนสถานะกลับเป็นรอดำเนินการ"
+                          >
+                            ยกเลิกยืนยัน
                           </button>
                         </div>
                       )}
@@ -914,6 +989,7 @@ function JobDetailModal({
                 paymentTasks,
                 paymentMethod: job.paymentMethod,
                 creditTerms: job.creditTerms,
+                expectedBeforeVat: projectValueExclVat || resolveQuotationAmountBeforeVat(quotation),
               });
               const typedStepLogs = Array.isArray(data?.stepLogs)
                 ? (data.stepLogs as AccountingStepLogLike[])
@@ -1434,24 +1510,57 @@ function JobDetailModal({
         {showDepositModal && (
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[60] p-4">
             <div className="bg-white rounded-2xl w-full max-w-sm p-6 shadow-2xl relative border border-slate-200">
-              <button onClick={() => { setShowDepositModal(null); setDepositAmount(''); }} className="absolute right-4 top-4 text-slate-400 hover:text-slate-600">
+              <button
+                onClick={() => {
+                  setShowDepositModal(null);
+                  setDepositAmount('');
+                  setDepositNote('');
+                  setDepositInvoiceNumber('');
+                  setDepositInvoiceDate('');
+                }}
+                className="absolute right-4 top-4 text-slate-400 hover:text-slate-600"
+              >
                 <X size={20} />
               </button>
-              <h3 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
-                <DollarSign size={18} className="text-emerald-600" />
-                บันทึกเงินมัดจำ
+              <h3 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
+                <DollarSign size={18} className="text-blue-600" />
+                บันทึกเงินมัดจำ (ยังไม่ปิดจบงาน)
               </h3>
+              <p className="text-[11px] text-slate-500 mb-3">
+                สถานะจะบันทึกเป็น &ldquo;ชำระมัดจำแล้ว&rdquo; และยังคงเปิดงานค้างรับชำระยอดที่เหลือ
+              </p>
 
               <div className="mb-4 space-y-3 text-xs">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">ยอดเงินมัดจำที่ได้รับ (บาท)</label>
+                  <label className="block font-semibold text-slate-700 mb-1">ยอดเงินมัดจำที่ได้รับ (บาท) *</label>
                   <input
                     type="number"
                     value={depositAmount}
                     onChange={(e) => setDepositAmount(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-sm"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm font-bold"
                     placeholder="0.00"
                     autoFocus
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">เลขที่ใบเสร็จ / ใบกำกับมัดจำ (ถ้ามี)</label>
+                  <input
+                    type="text"
+                    value={depositInvoiceNumber}
+                    onChange={(e) => setDepositInvoiceNumber(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-xs font-mono"
+                    placeholder="เช่น RE-2026-001 (เว้นว่างได้)"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">วันที่ในเอกสาร (ถ้ามี)</label>
+                  <input
+                    type="date"
+                    value={depositInvoiceDate}
+                    onChange={(e) => setDepositInvoiceDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-xs"
                   />
                 </div>
 
@@ -1461,8 +1570,8 @@ function JobDetailModal({
                     type="text"
                     value={depositNote}
                     onChange={(e) => setDepositNote(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-xs"
-                    placeholder="พิมพ์หมายเหตุ..."
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-xs"
+                    placeholder="เช่น รับมัดจำ 20%..."
                   />
                 </div>
               </div>
@@ -1470,7 +1579,13 @@ function JobDetailModal({
               <div className="flex gap-2">
                 <button
                   disabled={isSubmittingConfirm || isPending}
-                  onClick={() => { setShowDepositModal(null); setDepositAmount(''); setDepositNote(''); }}
+                  onClick={() => {
+                    setShowDepositModal(null);
+                    setDepositAmount('');
+                    setDepositNote('');
+                    setDepositInvoiceNumber('');
+                    setDepositInvoiceDate('');
+                  }}
                   className="flex-1 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors disabled:opacity-50"
                 >
                   ยกเลิก
@@ -1479,31 +1594,76 @@ function JobDetailModal({
                   onClick={async () => {
                     const amt = Number(depositAmount);
                     if (!(amt > 0) || !showDepositModal || isSubmittingConfirm) return;
+                    let normDate = depositInvoiceDate;
+                    if (normDate) {
+                      const d = new Date(normDate);
+                      if (!isNaN(d.getTime()) && d.getFullYear() >= 2500) {
+                        d.setFullYear(d.getFullYear() - 543);
+                        normDate = d.toISOString().slice(0, 10);
+                      }
+                    }
                     setIsSubmittingConfirm(true);
                     try {
-                      const res = await onRecordDeposit(showDepositModal, amt, depositNote);
+                      const res = await onRecordDeposit(
+                        showDepositModal,
+                        amt,
+                        depositNote,
+                        depositInvoiceNumber,
+                        normDate || null
+                      );
                       if (!(res as any)?.success) return;
                       const updatedRes = res as any;
                       setData((prev: any) => ({
                         ...prev,
                         job: updatedRes.job ? { ...prev?.job, ...updatedRes.job } : prev?.job,
-                        paymentTasks: prev?.paymentTasks?.map((pt: any) => pt.id === showDepositModal ? {
-                          ...pt,
-                          ...(updatedRes.task || {}),
-                          status: updatedRes.task?.status ?? 'ชำระมัดจำแล้ว',
-                          paidAmount: updatedRes.task?.paidAmount ?? amt,
-                          note: updatedRes.task?.note ?? (depositNote || pt.note)
-                        } : pt)
+                        paymentTasks: Array.isArray(updatedRes.paymentTasks)
+                          ? updatedRes.paymentTasks
+                          : prev?.paymentTasks?.map((pt: any) =>
+                              pt.id === showDepositModal
+                                ? {
+                                    ...pt,
+                                    ...(updatedRes.task || {}),
+                                    status: updatedRes.task?.status ?? 'ชำระมัดจำแล้ว',
+                                    paidAmount: updatedRes.task?.paidAmount ?? amt,
+                                    note: updatedRes.task?.note ?? (depositNote || pt.note),
+                                  }
+                                : pt
+                            ),
+                        stepLogs: Array.isArray(updatedRes.stepLogs) ? updatedRes.stepLogs : prev?.stepLogs,
+                        awardedGold:
+                          typeof updatedRes.awardedGold === 'number'
+                            ? updatedRes.awardedGold
+                            : prev?.awardedGold,
                       }));
+                      if (updatedRes.job?.accountingTaxDocuments !== undefined) {
+                        const nextServerDocs = parseAccountingTaxDocuments(
+                          updatedRes.job.accountingTaxDocuments
+                        );
+                        setAcctDocs(
+                          nextServerDocs.length > 0
+                            ? nextServerDocs
+                            : [
+                                {
+                                  id: `doc-${Date.now()}`,
+                                  docType: 'TAX_INVOICE',
+                                  docNumber: '',
+                                  docDate: '',
+                                  note: null,
+                                },
+                              ]
+                        );
+                      }
                       setShowDepositModal(null);
                       setDepositAmount('');
                       setDepositNote('');
+                      setDepositInvoiceNumber('');
+                      setDepositInvoiceDate('');
                     } finally {
                       setIsSubmittingConfirm(false);
                     }
                   }}
                   disabled={isSubmittingConfirm || isPending || !depositAmount || Number(depositAmount) <= 0}
-                  className="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                  className="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
                 >
                   {isSubmittingConfirm && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>บันทึกมัดจำ</span>
@@ -1516,29 +1676,81 @@ function JobDetailModal({
         {/* Confirm Payment Modal inside JobDetailModal */}
         {confirmPaymentModal && (
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[60] p-4">
-            <div className="bg-white rounded-2xl w-full max-w-sm p-6 shadow-2xl relative border border-slate-200">
+            <div className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl relative border border-slate-200">
               <button
                 disabled={isSubmittingConfirm}
-                onClick={() => { setConfirmPaymentModal(null); setPaymentNote(''); setInvoiceNumber(''); setInvoiceDate(''); }}
+                onClick={() => {
+                  setConfirmPaymentModal(null);
+                  setPaymentNote('');
+                  setInvoiceNumber('');
+                  setInvoiceDate('');
+                  setConfirmDepositAmount('');
+                  setConfirmMode('FULL');
+                }}
                 className="absolute right-4 top-4 text-slate-400 hover:text-slate-600 disabled:opacity-50"
               >
                 <X size={20} />
               </button>
               <h3 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
-                <CheckCircle2 size={18} className="text-emerald-600" />
-                ยืนยันการรับเงิน
+                <CheckCircle2 size={18} className={confirmMode === 'DEPOSIT' ? 'text-blue-600' : 'text-emerald-600'} />
+                {confirmMode === 'DEPOSIT' ? 'บันทึกรับเงินมัดจำ (ยังไม่ปิดจบงาน)' : 'ยืนยันการรับเงิน'}
               </h3>
 
+              {/* Mode Selector: Full vs Deposit */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl mb-4 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setConfirmMode('FULL')}
+                  className={`py-2 px-2.5 rounded-lg font-bold transition-all ${
+                    confirmMode === 'FULL'
+                      ? 'bg-white text-emerald-700 shadow-xs border border-emerald-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  รับชำระเต็มจำนวน / ปิดงวดนี้
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmMode('DEPOSIT')}
+                  className={`py-2 px-2.5 rounded-lg font-bold transition-all ${
+                    confirmMode === 'DEPOSIT'
+                      ? 'bg-white text-blue-700 shadow-xs border border-blue-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  รับเฉพาะมัดจำ (ไม่ปิดงาน)
+                </button>
+              </div>
+
               <div className="mb-4 space-y-3 text-xs">
+                {confirmMode === 'DEPOSIT' && (
+                  <div>
+                    <label className="block font-semibold text-blue-800 mb-1">
+                      ยอดเงินมัดจำที่ได้รับ (บาท) *
+                    </label>
+                    <input
+                      type="number"
+                      value={confirmDepositAmount}
+                      onChange={(e) => setConfirmDepositAmount(e.target.value)}
+                      className="w-full px-3 py-2 border border-blue-200 bg-blue-50/40 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm font-bold"
+                      placeholder="0.00"
+                      autoFocus
+                    />
+                  </div>
+                )}
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">เลขที่ใบกำกับภาษี / ใบเสร็จ</label>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    {confirmMode === 'DEPOSIT'
+                      ? 'เลขที่ใบเสร็จ / ใบกำกับมัดจำ (ถ้ามี)'
+                      : 'เลขที่ใบกำกับภาษี / ใบเสร็จ'}
+                  </label>
                   <input
                     type="text"
                     value={invoiceNumber}
                     onChange={(e) => setInvoiceNumber(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-xs"
-                    placeholder="เช่น INV-2026-001"
-                    autoFocus
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-xs font-mono"
+                    placeholder="เช่น INV-2026-001 (ห้ามกรอกยอดเงินในช่องนี้)"
+                    autoFocus={confirmMode === 'FULL'}
                   />
                 </div>
                 <div>
@@ -1557,7 +1769,7 @@ function JobDetailModal({
                     value={paymentNote}
                     onChange={(e) => setPaymentNote(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-xs"
-                    placeholder="พิมพ์หมายเหตุ..."
+                    placeholder={confirmMode === 'DEPOSIT' ? 'เช่น รับเงินมัดจำงวดแรก...' : 'พิมพ์หมายเหตุ...'}
                   />
                 </div>
               </div>
@@ -1565,7 +1777,14 @@ function JobDetailModal({
               <div className="flex gap-2">
                 <button
                   disabled={isSubmittingConfirm}
-                  onClick={() => { setConfirmPaymentModal(null); setPaymentNote(''); setInvoiceNumber(''); setInvoiceDate(''); }}
+                  onClick={() => {
+                    setConfirmPaymentModal(null);
+                    setPaymentNote('');
+                    setInvoiceNumber('');
+                    setInvoiceDate('');
+                    setConfirmDepositAmount('');
+                    setConfirmMode('FULL');
+                  }}
                   className="flex-1 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors disabled:opacity-50"
                 >
                   ยกเลิก
@@ -1581,6 +1800,107 @@ function JobDetailModal({
                         normalizedInvoiceDate = d.toISOString().slice(0, 10);
                       }
                     }
+
+                    if (confirmMode === 'DEPOSIT') {
+                      const amt = Number(confirmDepositAmount);
+                      if (!(amt > 0)) {
+                        Swal.fire({
+                          icon: 'warning',
+                          title: 'กรุณาระบุยอดเงินมัดจำ',
+                          text: 'กรุณากรอกจำนวนเงินมัดจำที่ได้รับมากกว่า 0 บาท',
+                          confirmButtonColor: '#2563eb',
+                        });
+                        return;
+                      }
+                      setIsSubmittingConfirm(true);
+                      try {
+                        const res = await onRecordDeposit(
+                          confirmPaymentModal.id,
+                          amt,
+                          paymentNote,
+                          invoiceNumber,
+                          normalizedInvoiceDate || null
+                        );
+                        if (!(res as any)?.success) return;
+                        const updatedRes = res as any;
+                        setData((prev: any) => ({
+                          ...prev,
+                          job: updatedRes.job ? { ...prev?.job, ...updatedRes.job } : prev?.job,
+                          paymentTasks: Array.isArray(updatedRes.paymentTasks)
+                            ? updatedRes.paymentTasks
+                            : prev?.paymentTasks,
+                          stepLogs: Array.isArray(updatedRes.stepLogs) ? updatedRes.stepLogs : prev?.stepLogs,
+                          awardedGold:
+                            typeof updatedRes.awardedGold === 'number'
+                              ? updatedRes.awardedGold
+                              : prev?.awardedGold,
+                        }));
+                        setConfirmPaymentModal(null);
+                        setPaymentNote('');
+                        setInvoiceNumber('');
+                        setInvoiceDate('');
+                        setConfirmDepositAmount('');
+                        setConfirmMode('FULL');
+                      } finally {
+                        setIsSubmittingConfirm(false);
+                      }
+                      return;
+                    }
+
+                    // Guard against typing a pure numeric deposit amount into the invoice number field
+                    const cleanInv = invoiceNumber.trim();
+                    if (/^\d{3,}(\.\d{1,2})?$/.test(cleanInv)) {
+                      const numericVal = Number(cleanInv);
+                      const check = await Swal.fire({
+                        icon: 'question',
+                        title: 'ตัวเลขที่กรอกคือ "ยอดเงินมัดจำ" หรือไม่?',
+                        html: `คุณกรอกตัวเลข <b>${numericVal.toLocaleString('th-TH')}</b> ในช่องเลขที่ใบกำกับภาษี/ใบเสร็จ<br/><span style="font-size:12px;color:#475569;">หากต้องการรับเฉพาะเงินมัดจำ กรุณาเลือก "บันทึกเป็นเงินมัดจำ" เพื่อไม่ให้ระบบปิดจบงานบัญชี</span>`,
+                        showDenyButton: true,
+                        showCancelButton: true,
+                        confirmButtonColor: '#2563eb',
+                        denyButtonColor: '#059669',
+                        confirmButtonText: `บันทึกเป็นเงินมัดจำ ฿${numericVal.toLocaleString('th-TH')}`,
+                        denyButtonText: 'ไม่ใช่ (ยืนยันเป็นเลขที่เอกสาร)',
+                        cancelButtonText: 'กลับไปแก้ไข',
+                      });
+                      if (check.isDismissed) return;
+                      if (check.isConfirmed) {
+                        setIsSubmittingConfirm(true);
+                        try {
+                          const res = await onRecordDeposit(
+                            confirmPaymentModal.id,
+                            numericVal,
+                            paymentNote,
+                            '',
+                            normalizedInvoiceDate || null
+                          );
+                          if (!(res as any)?.success) return;
+                          const updatedRes = res as any;
+                          setData((prev: any) => ({
+                            ...prev,
+                            job: updatedRes.job ? { ...prev?.job, ...updatedRes.job } : prev?.job,
+                            paymentTasks: Array.isArray(updatedRes.paymentTasks)
+                              ? updatedRes.paymentTasks
+                              : prev?.paymentTasks,
+                            stepLogs: Array.isArray(updatedRes.stepLogs) ? updatedRes.stepLogs : prev?.stepLogs,
+                            awardedGold:
+                              typeof updatedRes.awardedGold === 'number'
+                                ? updatedRes.awardedGold
+                                : prev?.awardedGold,
+                          }));
+                          setConfirmPaymentModal(null);
+                          setPaymentNote('');
+                          setInvoiceNumber('');
+                          setInvoiceDate('');
+                          setConfirmDepositAmount('');
+                          setConfirmMode('FULL');
+                        } finally {
+                          setIsSubmittingConfirm(false);
+                        }
+                        return;
+                      }
+                    }
+
                     setIsSubmittingConfirm(true);
                     try {
                       const res = await onConfirmPayment(
@@ -1607,6 +1927,10 @@ function JobDetailModal({
                               paidDate: updatedRes.task?.paidDate ?? (confirmPaymentModal.status === 'ตรวจสอบและบันทึกแล้ว' ? new Date().toISOString() : pt.paidDate)
                             } : pt),
                         stepLogs: Array.isArray(updatedRes.stepLogs) ? updatedRes.stepLogs : prev?.stepLogs,
+                        awardedGold:
+                          typeof updatedRes.awardedGold === 'number'
+                            ? updatedRes.awardedGold
+                            : prev?.awardedGold,
                       }));
                       const serverDocs = parseAccountingTaxDocuments(updatedRes.job?.accountingTaxDocuments);
                       const trimmedInv = invoiceNumber.trim();
@@ -1631,15 +1955,25 @@ function JobDetailModal({
                       setPaymentNote('');
                       setInvoiceNumber('');
                       setInvoiceDate('');
+                      setConfirmDepositAmount('');
+                      setConfirmMode('FULL');
                     } finally {
                       setIsSubmittingConfirm(false);
                     }
                   }}
-                  disabled={isSubmittingConfirm || isPending}
-                  className="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                  disabled={
+                    isSubmittingConfirm ||
+                    isPending ||
+                    (confirmMode === 'DEPOSIT' && (!confirmDepositAmount || Number(confirmDepositAmount) <= 0))
+                  }
+                  className={`flex-1 px-4 py-2 text-white text-xs font-bold rounded-xl transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5 ${
+                    confirmMode === 'DEPOSIT'
+                      ? 'bg-blue-600 hover:bg-blue-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
                 >
                   {isSubmittingConfirm && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>ยืนยัน</span>
+                  <span>{confirmMode === 'DEPOSIT' ? 'บันทึกมัดจำ' : 'ยืนยันรับเงิน'}</span>
                 </button>
               </div>
             </div>
@@ -1896,6 +2230,8 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
   }, [initialTasks]);
 
   const [confirmPaymentModal, setConfirmPaymentModal] = useState<{ id: string, status: string } | null>(null);
+  const [outerConfirmMode, setOuterConfirmMode] = useState<'FULL' | 'DEPOSIT'>('FULL');
+  const [outerDepositAmount, setOuterDepositAmount] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState('');
@@ -2011,10 +2347,16 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
     }
   };
 
-  const handleRecordDeposit = async (id: string, amount: number, note: string = "") => {
+  const handleRecordDeposit = async (
+    id: string,
+    amount: number,
+    note: string = "",
+    invoiceNumberParam?: string | null,
+    invoiceDateParam?: string | null
+  ) => {
     setIsMutating(true);
     try {
-      const res = await recordPaymentDeposit(id, amount, note);
+      const res = await recordPaymentDeposit(id, amount, note, invoiceNumberParam, invoiceDateParam);
       if (!res?.success) {
         await Swal.fire({
           icon: 'error',
@@ -2028,7 +2370,23 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
       setTasks(prev => {
         const targetJobId = res.job?.id || res.task?.jobId;
         const sampleJob = prev.find(t => (targetJobId ? t.jobId === targetJobId : t.id === id))?.job;
-        const mergedJob = sampleJob && res.job ? { ...sampleJob, ...res.job } : (res.job || sampleJob);
+        const mergedJob = sampleJob && res.job
+          ? {
+              ...sampleJob,
+              ...res.job,
+              ...(res.stepLogs ? { stepLogs: res.stepLogs } : {}),
+            }
+          : (res.job || sampleJob);
+
+        if (targetJobId && Array.isArray(res.paymentTasks)) {
+          const others = prev.filter(t => t.jobId !== targetJobId);
+          const enriched = res.paymentTasks.map((pt: any) => ({
+            ...pt,
+            job: pt.job ? { ...mergedJob, ...pt.job } : mergedJob,
+          }));
+          return [...others, ...enriched];
+        }
+
         return prev.map(t => {
           if (t.id === id) {
             return {
@@ -2051,9 +2409,9 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
         toast: true,
         position: 'top-end',
         icon: 'success',
-        title: 'บันทึกเงินมัดจำสำเร็จ',
+        title: 'บันทึกเงินมัดจำสำเร็จ (ยังไม่ปิดจบงาน)',
         showConfirmButton: false,
-        timer: 1500
+        timer: 1800
       });
       return res;
     } catch (err: any) {
@@ -2165,7 +2523,9 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
     const now = new Date();
 
     groupedJobs.forEach(g => {
-      const allCompleted = g.tasks.every((t: any) => t.status === 'ตรวจสอบและบันทึกแล้ว');
+      const resolvedProjGroup = resolveProjectAmounts(g.job?.project ? { ...g.job.project, job: { quotation: g.job?.quotation } } : null);
+      const groupExpectedBeforeVat = resolvedProjGroup.beforeVat > 0 ? resolvedProjGroup.beforeVat : resolveQuotationAmountBeforeVat(g.job?.quotation);
+      const allCompleted = areAllPaymentTasksFullyCompleted(g.tasks, groupExpectedBeforeVat);
       const allSettled = g.tasks.every((t: any) => isScheduleTaskSettled(t));
       const hasDeposit = g.tasks.some((t: any) => t.status === 'ชำระมัดจำแล้ว');
       const isOverdue = !allSettled && g.tasks.some((t: any) => isTaskOverdue(t, now));
@@ -2239,7 +2599,9 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
     const now = new Date();
 
     return groupedJobs.filter(g => {
-      const allCompleted = g.tasks.every((t: any) => t.status === 'ตรวจสอบและบันทึกแล้ว');
+      const resolvedProjGroup = resolveProjectAmounts(g.job?.project ? { ...g.job.project, job: { quotation: g.job?.quotation } } : null);
+      const groupExpectedBeforeVat = resolvedProjGroup.beforeVat > 0 ? resolvedProjGroup.beforeVat : resolveQuotationAmountBeforeVat(g.job?.quotation);
+      const allCompleted = areAllPaymentTasksFullyCompleted(g.tasks, groupExpectedBeforeVat);
       const allSettled = g.tasks.every((t: any) => isScheduleTaskSettled(t));
       const hasDeposit = g.tasks.some((t: any) => t.status === 'ชำระมัดจำแล้ว');
       const isOverdue = !allSettled && g.tasks.some((t: any) => isTaskOverdue(t, now));
@@ -2428,29 +2790,81 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
       {/* Standalone Confirm Payment Modal */}
       {confirmPaymentModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[60] p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl w-full max-w-sm p-6 shadow-2xl relative border border-slate-200 animate-in zoom-in-95">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl relative border border-slate-200 animate-in zoom-in-95">
             <button
               disabled={isSubmittingModal}
-              onClick={() => { setConfirmPaymentModal(null); setPaymentNote(''); setInvoiceNumber(''); setInvoiceDate(''); }}
+              onClick={() => {
+                setConfirmPaymentModal(null);
+                setPaymentNote('');
+                setInvoiceNumber('');
+                setInvoiceDate('');
+                setOuterDepositAmount('');
+                setOuterConfirmMode('FULL');
+              }}
               className="absolute right-4 top-4 text-slate-400 hover:text-slate-600 disabled:opacity-50"
             >
               <X size={20} />
             </button>
             <h3 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
-              <CheckCircle2 size={18} className="text-emerald-600" />
-              ยืนยันการรับเงิน
+              <CheckCircle2 size={18} className={outerConfirmMode === 'DEPOSIT' ? 'text-blue-600' : 'text-emerald-600'} />
+              {outerConfirmMode === 'DEPOSIT' ? 'บันทึกรับเงินมัดจำ (ยังไม่ปิดจบงาน)' : 'ยืนยันการรับเงิน'}
             </h3>
 
+            {/* Mode Selector: Full vs Deposit */}
+            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl mb-4 text-xs">
+              <button
+                type="button"
+                onClick={() => setOuterConfirmMode('FULL')}
+                className={`py-2 px-2.5 rounded-lg font-bold transition-all ${
+                  outerConfirmMode === 'FULL'
+                    ? 'bg-white text-emerald-700 shadow-xs border border-emerald-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                รับชำระเต็มจำนวน / ปิดงวดนี้
+              </button>
+              <button
+                type="button"
+                onClick={() => setOuterConfirmMode('DEPOSIT')}
+                className={`py-2 px-2.5 rounded-lg font-bold transition-all ${
+                  outerConfirmMode === 'DEPOSIT'
+                    ? 'bg-white text-blue-700 shadow-xs border border-blue-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                รับเฉพาะมัดจำ (ไม่ปิดงาน)
+              </button>
+            </div>
+
             <div className="mb-4 space-y-3 text-xs">
+              {outerConfirmMode === 'DEPOSIT' && (
+                <div>
+                  <label className="block font-semibold text-blue-800 mb-1">
+                    ยอดเงินมัดจำที่ได้รับ (บาท) *
+                  </label>
+                  <input
+                    type="number"
+                    value={outerDepositAmount}
+                    onChange={(e) => setOuterDepositAmount(e.target.value)}
+                    className="w-full px-3 py-2 border border-blue-200 bg-blue-50/40 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm font-bold"
+                    placeholder="0.00"
+                    autoFocus
+                  />
+                </div>
+              )}
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">เลขที่ใบกำกับภาษี / ใบเสร็จ</label>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  {outerConfirmMode === 'DEPOSIT'
+                    ? 'เลขที่ใบเสร็จ / ใบกำกับมัดจำ (ถ้ามี)'
+                    : 'เลขที่ใบกำกับภาษี / ใบเสร็จ'}
+                </label>
                 <input
                   type="text"
                   value={invoiceNumber}
                   onChange={(e) => setInvoiceNumber(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-xs"
-                  placeholder="เช่น INV-2026-001"
-                  autoFocus
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-xs font-mono"
+                  placeholder="เช่น INV-2026-001 (ห้ามกรอกยอดเงินในช่องนี้)"
+                  autoFocus={outerConfirmMode === 'FULL'}
                 />
               </div>
               <div>
@@ -2469,7 +2883,7 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
                   value={paymentNote}
                   onChange={(e) => setPaymentNote(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-xs"
-                  placeholder="พิมพ์หมายเหตุ..."
+                  placeholder={outerConfirmMode === 'DEPOSIT' ? 'เช่น รับเงินมัดจำงวดแรก...' : 'พิมพ์หมายเหตุ...'}
                 />
               </div>
             </div>
@@ -2477,7 +2891,14 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
             <div className="flex gap-2">
               <button
                 disabled={isSubmittingModal}
-                onClick={() => { setConfirmPaymentModal(null); setPaymentNote(''); setInvoiceNumber(''); setInvoiceDate(''); }}
+                onClick={() => {
+                  setConfirmPaymentModal(null);
+                  setPaymentNote('');
+                  setInvoiceNumber('');
+                  setInvoiceDate('');
+                  setOuterDepositAmount('');
+                  setOuterConfirmMode('FULL');
+                }}
                 className="flex-1 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors disabled:opacity-50"
               >
                 ยกเลิก
@@ -2493,6 +2914,83 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
                       normalizedInvoiceDate = d.toISOString().slice(0, 10);
                     }
                   }
+
+                  if (outerConfirmMode === 'DEPOSIT') {
+                    const amt = Number(outerDepositAmount);
+                    if (!(amt > 0)) {
+                      Swal.fire({
+                        icon: 'warning',
+                        title: 'กรุณาระบุยอดเงินมัดจำ',
+                        text: 'กรุณากรอกจำนวนเงินมัดจำที่ได้รับมากกว่า 0 บาท',
+                        confirmButtonColor: '#2563eb',
+                      });
+                      return;
+                    }
+                    setIsSubmittingModal(true);
+                    try {
+                      const res = await handleRecordDeposit(
+                        confirmPaymentModal.id,
+                        amt,
+                        paymentNote,
+                        invoiceNumber,
+                        normalizedInvoiceDate || null
+                      );
+                      if (res?.success) {
+                        setConfirmPaymentModal(null);
+                        setPaymentNote('');
+                        setInvoiceNumber('');
+                        setInvoiceDate('');
+                        setOuterDepositAmount('');
+                        setOuterConfirmMode('FULL');
+                      }
+                    } finally {
+                      setIsSubmittingModal(false);
+                    }
+                    return;
+                  }
+
+                  // Guard against typing a pure numeric deposit amount into the invoice number field
+                  const cleanInv = invoiceNumber.trim();
+                  if (/^\d{3,}(\.\d{1,2})?$/.test(cleanInv)) {
+                    const numericVal = Number(cleanInv);
+                    const check = await Swal.fire({
+                      icon: 'question',
+                      title: 'ตัวเลขที่กรอกคือ "ยอดเงินมัดจำ" หรือไม่?',
+                      html: `คุณกรอกตัวเลข <b>${numericVal.toLocaleString('th-TH')}</b> ในช่องเลขที่ใบกำกับภาษี/ใบเสร็จ<br/><span style="font-size:12px;color:#475569;">หากต้องการรับเฉพาะเงินมัดจำ กรุณาเลือก "บันทึกเป็นเงินมัดจำ" เพื่อไม่ให้ระบบปิดจบงานบัญชี</span>`,
+                      showDenyButton: true,
+                      showCancelButton: true,
+                      confirmButtonColor: '#2563eb',
+                      denyButtonColor: '#059669',
+                      confirmButtonText: `บันทึกเป็นเงินมัดจำ ฿${numericVal.toLocaleString('th-TH')}`,
+                      denyButtonText: 'ไม่ใช่ (ยืนยันเป็นเลขที่เอกสาร)',
+                      cancelButtonText: 'กลับไปแก้ไข',
+                    });
+                    if (check.isDismissed) return;
+                    if (check.isConfirmed) {
+                      setIsSubmittingModal(true);
+                      try {
+                        const res = await handleRecordDeposit(
+                          confirmPaymentModal.id,
+                          numericVal,
+                          paymentNote,
+                          '',
+                          normalizedInvoiceDate || null
+                        );
+                        if (res?.success) {
+                          setConfirmPaymentModal(null);
+                          setPaymentNote('');
+                          setInvoiceNumber('');
+                          setInvoiceDate('');
+                          setOuterDepositAmount('');
+                          setOuterConfirmMode('FULL');
+                        }
+                      } finally {
+                        setIsSubmittingModal(false);
+                      }
+                      return;
+                    }
+                  }
+
                   setIsSubmittingModal(true);
                   try {
                     const res = await handleUpdate(
@@ -2507,16 +3005,27 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
                       setPaymentNote('');
                       setInvoiceNumber('');
                       setInvoiceDate('');
+                      setOuterDepositAmount('');
+                      setOuterConfirmMode('FULL');
                     }
                   } finally {
                     setIsSubmittingModal(false);
                   }
                 }}
-                disabled={isPending || isMutating || isSubmittingModal}
-                className="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                disabled={
+                  isPending ||
+                  isMutating ||
+                  isSubmittingModal ||
+                  (outerConfirmMode === 'DEPOSIT' && (!outerDepositAmount || Number(outerDepositAmount) <= 0))
+                }
+                className={`flex-1 px-4 py-2 text-white text-xs font-bold rounded-xl transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5 ${
+                  outerConfirmMode === 'DEPOSIT'
+                    ? 'bg-blue-600 hover:bg-blue-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
               >
                 {isSubmittingModal && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>ยืนยันรับเงิน</span>
+                <span>{outerConfirmMode === 'DEPOSIT' ? 'บันทึกมัดจำ' : 'ยืนยันรับเงิน'}</span>
               </button>
             </div>
           </div>
@@ -2970,16 +3479,17 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
                 </tr>
               ) : (
                 paginatedJobs.map(group => {
-                  const allCompleted = group.tasks.every((t: any) => t.status === 'ตรวจสอบและบันทึกแล้ว');
+                  const resolvedProj = resolveProjectAmounts(group.job?.project ? { ...group.job.project, job: { quotation: group.job?.quotation } } : null);
+                  const projectVal = resolvedProj.beforeVat > 0 ? resolvedProj.beforeVat : null;
+                  const expectedBeforeVat = projectVal || resolveQuotationAmountBeforeVat(group.job?.quotation);
+                  const allCompleted = areAllPaymentTasksFullyCompleted(group.tasks, expectedBeforeVat);
                   const settledCount = group.tasks.filter((t: any) => isScheduleTaskSettled(t)).length;
-                  const hasInstallments = group.tasks.length > 1 || group.tasks.some((t: any) => t.installmentNo);
+                  const hasInstallments = group.tasks.length > 1 || group.tasks.some((t: any) => t.installmentNo !== null && t.installmentNo !== undefined);
                   const overdueTasks = group.tasks.filter((t: any) => isTaskOverdue(t));
                   const isOverdue = !allCompleted && overdueTasks.length > 0;
                   const nextPendingTask = getNextPendingScheduleTask(group.tasks);
                   const singlePendingTask = nextPendingTask;
 
-                  const resolvedProj = resolveProjectAmounts(group.job?.project ? { ...group.job.project, job: { quotation: group.job?.quotation } } : null);
-                  const projectVal = resolvedProj.beforeVat > 0 ? resolvedProj.beforeVat : null;
                   const totalJobVal = Number(projectVal || group.job?.quotation?.actualClosingAmount || group.job?.quotation?.totalAmountBeforeVat || group.tasks[0]?.installmentAmount || 0);
                   const recon = evaluateAccountingAmountReconciliation({
                     accountingVerifiedBeforeVat: group.job?.accountingVerifiedBeforeVat,
@@ -3129,6 +3639,7 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
                               paymentTasks: group.tasks,
                               paymentMethod: group.job?.paymentMethod,
                               creditTerms: group.job?.creditTerms,
+                              expectedBeforeVat,
                             });
                             const isRowAcctClosed =
                               rowPaymentLink.canCloseAccounting &&
@@ -3180,27 +3691,50 @@ export default function AccountingClientPage({ tasks: initialTasks }: { tasks: a
                           </button>
 
                           {!hasInstallments && !allCompleted && singlePendingTask?.id && (
-                            <button
-                              disabled={isPending || isMutating || isSubmittingModal}
-                              onClick={() => {
-                                if (singlePendingTask.id) {
-                                  const prefill = getPrefillInvoiceFromTaskAndJob(
-                                    singlePendingTask,
-                                    group.job,
-                                    group.tasks.length,
-                                    group.job?.stepLogs
-                                  );
-                                  setInvoiceNumber(prefill.invoiceNumber);
-                                  setInvoiceDate(prefill.invoiceDate);
-                                  setPaymentNote('');
-                                  setConfirmPaymentModal({ id: singlePendingTask.id, status: 'ตรวจสอบและบันทึกแล้ว' });
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-sm transition-all disabled:opacity-50"
-                            >
-                              <CheckCircle2 size={13} />
-                              <span>ยืนยันรับเงิน</span>
-                            </button>
+                            <>
+                              {(!singlePendingTask.paidAmount || Number(singlePendingTask.paidAmount) === 0) && (
+                                <button
+                                  disabled={isPending || isMutating || isSubmittingModal}
+                                  onClick={() => {
+                                    if (singlePendingTask.id) {
+                                      setOuterConfirmMode('DEPOSIT');
+                                      setOuterDepositAmount('');
+                                      setInvoiceNumber('');
+                                      setInvoiceDate('');
+                                      setPaymentNote('');
+                                      setConfirmPaymentModal({ id: singlePendingTask.id, status: 'ชำระมัดจำแล้ว' });
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-blue-50 text-blue-700 border border-blue-300 text-xs font-semibold rounded-lg shadow-xs transition-all disabled:opacity-50"
+                                >
+                                  <DollarSign size={13} />
+                                  <span>รับมัดจำ</span>
+                                </button>
+                              )}
+                              <button
+                                disabled={isPending || isMutating || isSubmittingModal}
+                                onClick={() => {
+                                  if (singlePendingTask.id) {
+                                    const prefill = getPrefillInvoiceFromTaskAndJob(
+                                      singlePendingTask,
+                                      group.job,
+                                      group.tasks.length,
+                                      group.job?.stepLogs
+                                    );
+                                    setOuterConfirmMode('FULL');
+                                    setOuterDepositAmount(singlePendingTask.paidAmount ? String(singlePendingTask.paidAmount) : '');
+                                    setInvoiceNumber(prefill.invoiceNumber);
+                                    setInvoiceDate(prefill.invoiceDate);
+                                    setPaymentNote('');
+                                    setConfirmPaymentModal({ id: singlePendingTask.id, status: 'ตรวจสอบและบันทึกแล้ว' });
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-sm transition-all disabled:opacity-50"
+                              >
+                                <CheckCircle2 size={13} />
+                                <span>ยืนยันรับเงิน</span>
+                              </button>
+                            </>
                           )}
                         </div>
                       </td>

@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { getNextPendingScheduleTask } from "@/app/lib/accounting-schedule";
 import {
   AccountingTaxDocument,
+  areAllPaymentTasksFullyCompleted,
   evaluateAccountingAmountReconciliation,
   evaluatePaymentTasksLinkState,
   extractAccountingDocsFromPaymentTasks,
@@ -13,6 +14,7 @@ import {
   findCompletedAccountingStepLog,
   mergeAccountingTaxDocuments,
   parseAccountingTaxDocuments,
+  resolveQuotationAmountBeforeVat,
 } from "@/app/lib/accounting-reconciliation";
 import { hasAccountingInvoiceOrPayment } from "@/app/lib/accounting-schedule";
 import { getNextStep } from "@/app/lib/job-workflow";
@@ -125,14 +127,24 @@ export async function syncFinancialAdjustments(
       orderBy: [{ installmentNo: 'asc' }, { dueDate: 'asc' }, { createdAt: 'asc' }]
     });
 
-    const allCompleted = updatedTasks.length > 0 && updatedTasks.every(t => t.status === 'ตรวจสอบและบันทึกแล้ว');
-    const hasAnyPaid = updatedTasks.some(t => (t.paidAmount && t.paidAmount > 0) || t.status === 'ชำระมัดจำแล้ว' || t.status === 'ตรวจสอบและบันทึกแล้ว');
-    const nextPendingTask = getNextPendingScheduleTask(updatedTasks, { requireDueDate: true });
-
     const existingJobMeta = await prisma.job.findUnique({
       where: { id: jobId },
-      select: { accountingClosedAt: true },
+      select: {
+        accountingClosedAt: true,
+        quotation: {
+          select: {
+            totalAmountBeforeVat: true,
+            actualClosingAmount: true,
+            salesBeforeVat: true,
+          },
+        },
+      },
     });
+
+    const expectedBeforeVat = resolveQuotationAmountBeforeVat(existingJobMeta?.quotation);
+    const allCompleted = areAllPaymentTasksFullyCompleted(updatedTasks, expectedBeforeVat);
+    const hasAnyPaid = updatedTasks.some(t => (t.paidAmount && t.paidAmount > 0) || t.status === 'ชำระมัดจำแล้ว' || t.status === 'ตรวจสอบและบันทึกแล้ว');
+    const nextPendingTask = getNextPendingScheduleTask(updatedTasks, { requireDueDate: true });
 
     const jobUpdateData: any = {
       paymentStatus: allCompleted ? 'paid' : (hasAnyPaid ? 'partial' : 'unpaid'),
@@ -163,6 +175,13 @@ export async function syncFinancialAdjustments(
         }
       } catch (coinErr) {
         console.error("Coin award error on financial sync:", coinErr);
+      }
+    } else if (opts?.allowReopenAccounting && !allCompleted && job.quotationId) {
+      try {
+        const { revokeDealClosedGoldIfReopened } = await import('@/app/actions/coins');
+        await revokeDealClosedGoldIfReopened(job.quotationId);
+      } catch (coinErr) {
+        console.error("Coin revoke error on financial reopen:", coinErr);
       }
     }
 
@@ -524,6 +543,13 @@ async function reconcileAndCloseJobAccountingIfAllTasksVerified(
   const job = await prisma.job.findUnique({
     where: { id: jobId },
     include: {
+      quotation: {
+        select: {
+          totalAmountBeforeVat: true,
+          actualClosingAmount: true,
+          salesBeforeVat: true,
+        },
+      },
       paymentTasks: {
         orderBy: [{ installmentNo: 'asc' }, { dueDate: 'asc' }, { createdAt: 'asc' }],
       },
@@ -534,7 +560,8 @@ async function reconcileAndCloseJobAccountingIfAllTasksVerified(
   });
 
   if (!job || job.paymentTasks.length === 0) return;
-  const allVerified = job.paymentTasks.every((t) => t.status === 'ตรวจสอบและบันทึกแล้ว');
+  const expectedBeforeVat = resolveQuotationAmountBeforeVat(job.quotation);
+  const allVerified = areAllPaymentTasksFullyCompleted(job.paymentTasks, expectedBeforeVat);
   if (!allVerified) return;
 
   const existingDocs = parseAccountingTaxDocuments(job.accountingTaxDocuments);
@@ -624,6 +651,7 @@ export async function updatePaymentTaskStatus(
   if (!existingTask) throw new Error("ไม่พบรายการชำระเงินที่ต้องการอัปเดต");
 
   const trimmedNote = typeof note === 'string' ? note.trim() : '';
+  const isRevertingToPending = status === 'รอดำเนินการ';
   const dataToUpdate: any = {
     status,
     note: trimmedNote !== '' ? trimmedNote : existingTask.note,
@@ -631,11 +659,17 @@ export async function updatePaymentTaskStatus(
       ? {
           paidDate: existingTask.paidDate ?? new Date(),
         }
-      : {}),
+      : {
+          paidDate: null,
+          ...(isRevertingToPending ? { paidAmount: null } : {}),
+        }),
   };
 
   const trimmedInv = typeof invoiceNumber === 'string' ? invoiceNumber.trim() : '';
-  if (trimmedInv) {
+  if (invoiceNumber === '' && isRevertingToPending) {
+    dataToUpdate.invoiceNumber = null;
+    dataToUpdate.invoiceDate = null;
+  } else if (trimmedInv) {
     dataToUpdate.invoiceNumber = trimmedInv;
   } else if (status === 'ตรวจสอบและบันทึกแล้ว' && !existingTask.invoiceNumber) {
     const existingDocs = mergeAccountingTaxDocuments(
@@ -681,6 +715,7 @@ export async function updatePaymentTaskStatus(
       where: { id: task.jobId },
       select: {
         id: true,
+        quotationId: true,
         currentStep: true,
         paymentStatus: true,
         paymentMethod: true,
@@ -701,6 +736,15 @@ export async function updatePaymentTaskStatus(
     }),
   ]);
 
+  let awardedGold = 0;
+  if (latestJob?.quotationId) {
+    const ledger = await prisma.coin_ledgers.findFirst({
+      where: { source_key: `deal_closed:${latestJob.quotationId}:sales` },
+      select: { amount: true },
+    });
+    if (ledger) awardedGold = Number(ledger.amount) || 0;
+  }
+
   safeRevalidatePath('/accounting');
   safeRevalidatePath('/accounting/dashboard');
   safeRevalidatePath('/jobs');
@@ -714,47 +758,145 @@ export async function updatePaymentTaskStatus(
     job: latestJob,
     paymentTasks: latestTasks,
     stepLogs: latestStepLogs,
+    awardedGold,
   };
 }
 
-export async function recordPaymentDeposit(taskId: string, depositAmount: number, note?: string) {
+export async function recordPaymentDeposit(
+  taskId: string,
+  depositAmount: number,
+  note?: string,
+  invoiceNumber?: string | null,
+  invoiceDate?: string | Date | null
+) {
   const existingTask = await prisma.paymentTask.findUnique({
     where: { id: taskId },
-    select: { id: true, note: true, jobId: true },
+    select: {
+      id: true,
+      note: true,
+      jobId: true,
+      invoiceNumber: true,
+      invoiceDate: true,
+      job: {
+        select: {
+          accountingTaxDocuments: true,
+        },
+      },
+    },
   });
   if (!existingTask) throw new Error("ไม่พบรายการชำระเงิน");
 
+  const numDeposit = Number(depositAmount);
+  if (!Number.isFinite(numDeposit) || numDeposit <= 0) {
+    throw new Error("กรุณาระบุยอดเงินมัดจำที่มากกว่า 0 บาท");
+  }
+
   const trimmedNote = typeof note === 'string' ? note.trim() : '';
+  const prevInv = (existingTask.invoiceNumber || '').trim();
+  const prevInvWasMistakenAmount =
+    /^\d+(\.\d{1,2})?$/.test(prevInv) && Math.abs(Number(prevInv) - numDeposit) < 1;
+
+  let nextInvoiceNumber: string | null | undefined = undefined;
+  if (invoiceNumber !== undefined) {
+    const cleanInv = (invoiceNumber || '').trim();
+    nextInvoiceNumber = cleanInv !== '' ? cleanInv : null;
+  } else if (prevInvWasMistakenAmount) {
+    nextInvoiceNumber = null;
+  }
+
+  let nextInvoiceDate: Date | null | undefined = undefined;
+  if (invoiceDate !== undefined) {
+    if (!invoiceDate) {
+      nextInvoiceDate = null;
+    } else {
+      const d = new Date(invoiceDate);
+      if (!Number.isNaN(d.getTime())) {
+        if (d.getFullYear() >= 2500) d.setFullYear(d.getFullYear() - 543);
+        nextInvoiceDate = d;
+      }
+    }
+  }
+
   const task = await prisma.paymentTask.update({
     where: { id: taskId },
     data: {
       status: 'ชำระมัดจำแล้ว',
-      paidAmount: depositAmount,
+      paidAmount: numDeposit,
+      paidDate: null,
       note: trimmedNote !== '' ? trimmedNote : existingTask.note,
+      ...(nextInvoiceNumber !== undefined ? { invoiceNumber: nextInvoiceNumber } : {}),
+      ...(nextInvoiceDate !== undefined ? { invoiceDate: nextInvoiceDate } : {}),
     },
     include: { job: true }
   });
 
+  if (prevInvWasMistakenAmount || (invoiceNumber === '' && prevInv)) {
+    const existingDocs = parseAccountingTaxDocuments(existingTask.job?.accountingTaxDocuments);
+    const filteredDocs = existingDocs.filter(
+      (d) => d.docNumber.trim().toUpperCase() !== prevInv.toUpperCase()
+    );
+    if (filteredDocs.length !== existingDocs.length) {
+      await prisma.job.update({
+        where: { id: task.jobId },
+        data: {
+          accountingTaxDocuments: filteredDocs as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
+  }
+
   await syncFinancialAdjustments(task.jobId, {
-    allowReopenAccounting: false,
+    allowReopenAccounting: true,
     syncProjectSchedule: false,
   });
 
-  const latestJob = await prisma.job.findUnique({
-    where: { id: task.jobId },
-    select: {
-      id: true,
-      paymentStatus: true,
-      paymentMethod: true,
-      accountingClosedAt: true,
-      accountingClosedBy: true,
-    },
-  });
+  const [latestJob, latestTasks, latestStepLogs] = await Promise.all([
+    prisma.job.findUnique({
+      where: { id: task.jobId },
+      select: {
+        id: true,
+        quotationId: true,
+        currentStep: true,
+        paymentStatus: true,
+        paymentMethod: true,
+        accountingClosedAt: true,
+        accountingClosedBy: true,
+        accountingTaxDocuments: true,
+        accountingVerifiedBeforeVat: true,
+        accountingVerificationNote: true,
+      },
+    }),
+    prisma.paymentTask.findMany({
+      where: { jobId: task.jobId },
+      orderBy: [{ installmentNo: 'asc' }, { dueDate: 'asc' }, { createdAt: 'asc' }],
+    }),
+    prisma.jobStepLog.findMany({
+      where: { jobId: task.jobId },
+      orderBy: { completedAt: 'asc' },
+    }),
+  ]);
+
+  let awardedGold = 0;
+  if (latestJob?.quotationId) {
+    const ledger = await prisma.coin_ledgers.findFirst({
+      where: { source_key: `deal_closed:${latestJob.quotationId}:sales` },
+      select: { amount: true },
+    });
+    if (ledger) awardedGold = Number(ledger.amount) || 0;
+  }
 
   safeRevalidatePath('/accounting');
   safeRevalidatePath('/accounting/dashboard');
   safeRevalidatePath('/jobs');
-  return { success: true, task, job: latestJob };
+  safeRevalidatePath('/pipeline');
+  return {
+    success: true,
+    task,
+    job: latestJob,
+    paymentTasks: latestTasks,
+    stepLogs: latestStepLogs,
+    awardedGold,
+  };
 }
 
 export async function updatePaymentTaskCreditType(taskId: string, creditType: string) {
@@ -867,6 +1009,7 @@ export async function saveAccountingJobVerification(payload: {
     paymentTasks: existingJob.paymentTasks,
     paymentMethod: existingJob.paymentMethod,
     creditTerms: existingJob.creditTerms,
+    expectedBeforeVat: resolveQuotationAmountBeforeVat(existingJob.quotation),
   });
 
   if (shouldCloseAccounting && !paymentLink.canCloseAccounting) {

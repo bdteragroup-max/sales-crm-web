@@ -330,6 +330,8 @@ export type PaymentTasksLinkState = {
   settledTasks: number;
   depositTasks: number;
   pendingTasks: number;
+  isDepositOnlySchedule: boolean;
+  hasMissingBalanceSchedule: boolean;
   allTasksSettled: boolean;
   hasUnsettledPaymentTasks: boolean;
   isInstallmentJob: boolean;
@@ -420,13 +422,56 @@ export function mergeAccountingTaxDocuments(
 }
 
 /**
+ * Returns true ONLY when all payment tasks on a job are verified ('ตรวจสอบและบันทึกแล้ว')
+ * AND the schedule is not a deposit-only or incomplete partial schedule missing remaining balance rounds.
+ */
+export function areAllPaymentTasksFullyCompleted(
+  paymentTasks?: PaymentTaskLinkLike[] | null,
+  expectedBeforeVat?: number | null
+): boolean {
+  const tasks = Array.isArray(paymentTasks) ? paymentTasks : [];
+  if (tasks.length === 0) return false;
+  if (!tasks.every((t) => t?.status === 'ตรวจสอบและบันทึกแล้ว')) return false;
+
+  const isDepositOnly = tasks.every(
+    (t) => t?.installmentNo === 0 || String(t?.creditType || '').trim().toUpperCase() === 'DEPOSIT'
+  );
+  if (isDepositOnly) return false;
+
+  const totalScheduled = roundMoney2(
+    tasks.reduce((sum, t) => sum + (Number(t?.installmentAmount) || 0), 0)
+  );
+  const hasStructuredMeta =
+    tasks.length > 1 ||
+    tasks.some(
+      (t) =>
+        (t?.installmentNo !== null && t?.installmentNo !== undefined) ||
+        t?.creditType === 'DEPOSIT' ||
+        t?.creditType === 'DELIVERY'
+    );
+  const expected = Number(expectedBeforeVat || 0);
+  if (
+    hasStructuredMeta &&
+    totalScheduled > 0 &&
+    Number.isFinite(expected) &&
+    expected > 0 &&
+    totalScheduled < expected - 10
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
  * Single source of truth linking PaymentTasks (`งวดชำระเงิน & รอบส่งมอบ`) to Accounting verification close & Job completion:
- * - Credit / Installment jobs, or any job with unsettled PaymentTasks, cannot close Accounting or mark the Job completed until all PaymentTasks reach `'ตรวจสอบและบันทึกแล้ว'`.
+ * - Credit / Installment jobs, deposit-only schedules, or any job with unsettled PaymentTasks cannot close Accounting or mark the Job completed until all balance PaymentTasks reach `'ตรวจสอบและบันทึกแล้ว'`.
  */
 export function evaluatePaymentTasksLinkState(params: {
   paymentTasks?: PaymentTaskLinkLike[] | null;
   paymentMethod?: string | null;
   creditTerms?: string | null;
+  expectedBeforeVat?: number | null;
 }): PaymentTasksLinkState {
   const tasks = Array.isArray(params.paymentTasks) ? params.paymentTasks : [];
   const totalTasks = tasks.length;
@@ -434,8 +479,40 @@ export function evaluatePaymentTasksLinkState(params: {
   const settledTasks = tasks.filter((t) => t?.status === 'ตรวจสอบและบันทึกแล้ว').length;
   const depositTasks = tasks.filter((t) => t?.status === 'ชำระมัดจำแล้ว').length;
   const pendingTasks = totalTasks - settledTasks;
-  const allTasksSettled = hasPaymentTasks && settledTasks === totalTasks;
-  const hasUnsettledPaymentTasks = hasPaymentTasks && settledTasks < totalTasks;
+
+  const isDepositOnlySchedule =
+    hasPaymentTasks &&
+    tasks.every(
+      (t) => t?.installmentNo === 0 || String(t?.creditType || '').trim().toUpperCase() === 'DEPOSIT'
+    );
+
+  const totalScheduledAmount = roundMoney2(
+    tasks.reduce((sum, t) => sum + (Number(t.installmentAmount) || 0), 0)
+  );
+
+  const hasStructuredMeta =
+    totalTasks > 1 ||
+    tasks.some(
+      (t) =>
+        (t?.installmentNo !== null && t?.installmentNo !== undefined) ||
+        t?.creditType === 'DEPOSIT' ||
+        t?.creditType === 'DELIVERY'
+    );
+  const expected = Number(params.expectedBeforeVat || 0);
+  const hasMissingBalanceSchedule =
+    hasStructuredMeta &&
+    totalScheduledAmount > 0 &&
+    Number.isFinite(expected) &&
+    expected > 0 &&
+    totalScheduledAmount < expected - 10;
+
+  const allTasksSettled =
+    hasPaymentTasks &&
+    settledTasks === totalTasks &&
+    !isDepositOnlySchedule &&
+    !hasMissingBalanceSchedule;
+  const hasUnsettledPaymentTasks =
+    hasPaymentTasks && (settledTasks < totalTasks || isDepositOnlySchedule || hasMissingBalanceSchedule);
 
   const methodLower = String(params.paymentMethod || '').toLowerCase().trim();
   const creditTermsLower = String(params.creditTerms || '').toLowerCase().trim();
@@ -445,6 +522,7 @@ export function evaluatePaymentTasksLinkState(params: {
     methodLower.includes('แบ่ง') ||
     methodLower.includes('installment') ||
     totalTasks > 1 ||
+    isDepositOnlySchedule ||
     tasks.some(
       (t) =>
         (t.installmentTotal ?? 0) > 1 ||
@@ -468,11 +546,12 @@ export function evaluatePaymentTasksLinkState(params: {
   const isCreditOrInstallment = isInstallmentJob || isCreditJob;
   const hasUnsettledCreditOrInstallment =
     (isCreditOrInstallment && !allTasksSettled) || (depositTasks > 0 && hasUnsettledPaymentTasks);
-  const canCloseAccounting = !hasUnsettledPaymentTasks && !(isCreditOrInstallment && !allTasksSettled);
+  const canCloseAccounting =
+    !hasUnsettledPaymentTasks &&
+    !isDepositOnlySchedule &&
+    !hasMissingBalanceSchedule &&
+    !(isCreditOrInstallment && !allTasksSettled);
 
-  const totalScheduledAmount = roundMoney2(
-    tasks.reduce((sum, t) => sum + (Number(t.installmentAmount) || 0), 0)
-  );
   const settledAmount = roundMoney2(
     tasks.reduce((sum, t) => {
       if (t?.status === 'ตรวจสอบและบันทึกแล้ว') {
@@ -489,16 +568,24 @@ export function evaluatePaymentTasksLinkState(params: {
 
   const linkedDocs = extractAccountingDocsFromPaymentTasks(tasks);
 
+  const fmt = (n: number) =>
+    n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
   let closeBlockReason: string | null = null;
   if (!canCloseAccounting) {
-    if (isInstallmentJob) {
+    if (isDepositOnlySchedule) {
+      closeBlockReason =
+        'รับชำระเฉพาะเงินมัดจำเท่านั้น (ยังไม่มีงวดชำระยอดคงเหลือ) — กรุณาเพิ่มงวดส่วนที่เหลือและรับชำระให้ครบก่อนปิดจบงาน';
+    } else if (hasMissingBalanceSchedule) {
+      closeBlockReason = `ยอดรวมตามงวดชำระ (${fmt(totalScheduledAmount)} บาท) ยังไม่ครบตามมูลค่างานก่อน VAT (${fmt(expected)} บาท) — กรุณาเพิ่มงวดส่วนที่เหลือให้ครบก่อนปิดจบงาน`;
+    } else if (depositTasks > 0) {
+      closeBlockReason = `รับชำระเงินมัดจำแล้ว (รอรับชำระยอดคงเหลืออีก ${pendingTasks} รายการ) — ยังไม่สามารถปิดจบงานได้`;
+    } else if (isInstallmentJob) {
       closeBlockReason = `งานผ่อนชำระยังตรวจสอบการรับเงินไม่ครบทุกงวด (ครบแล้ว ${settledTasks}/${totalTasks} งวด) — ยังไม่สามารถปิดงานได้`;
     } else if (isCreditJob) {
       closeBlockReason = hasPaymentTasks
         ? `งานเครดิตยังไม่ได้รับชำระเงินครบ (${settledTasks}/${totalTasks} รายการ) — ยังไม่สามารถปิดงานได้จนกว่าจะยืนยันรับเงินครบ`
         : 'งานเครดิตยังไม่มีรายการตรวจสอบการรับเงิน — ยังไม่สามารถปิดงานได้';
-    } else if (depositTasks > 0) {
-      closeBlockReason = `ชำระมัดจำบางส่วนแล้ว (รอชำระส่วนที่เหลืออีก ${pendingTasks} รายการ) — ยังไม่สามารถปิดงานได้`;
     } else {
       closeBlockReason = `ยังมีรายการงวดชำระเงินรอตรวจสอบ ${pendingTasks} รายการ — กรุณายืนยันรับเงินใน Payment Tasks ก่อนปิดงาน`;
     }
@@ -510,6 +597,8 @@ export function evaluatePaymentTasksLinkState(params: {
     settledTasks,
     depositTasks,
     pendingTasks,
+    isDepositOnlySchedule,
+    hasMissingBalanceSchedule,
     allTasksSettled,
     hasUnsettledPaymentTasks,
     isInstallmentJob,
