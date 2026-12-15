@@ -1,18 +1,8 @@
-import webpush from 'web-push';
 import prisma from './db';
-
-// Ensure the VAPID details are set. You must have these in your .env
-const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '';
-const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY || '';
-const vapidSubject = process.env.VAPID_SUBJECT || 'mailto:test@example.com';
-
-if (vapidPublicKey && vapidPrivateKey) {
-  webpush.setVapidDetails(
-    vapidSubject,
-    vapidPublicKey,
-    vapidPrivateKey
-  );
-}
+import {
+  resolveVapidConfig,
+  sendWebPushNotificationWhatwg,
+} from './whatwgWebPush';
 
 /**
  * Sends a push notification to all users matching the given role condition.
@@ -22,7 +12,8 @@ if (vapidPublicKey && vapidPrivateKey) {
  * @param url Optional URL to open when clicked
  */
 export async function sendPushToRole(role: string, title: string, body: string, url: string = '/') {
-  if (!vapidPublicKey || !vapidPrivateKey) {
+  const vapid = resolveVapidConfig('mailto:test@example.com');
+  if (!vapid) {
     console.warn('VAPID keys not configured, skipping push notification.');
     return;
   }
@@ -71,12 +62,12 @@ export async function sendPushToRole(role: string, title: string, body: string, 
           }
         };
 
-        await webpush.sendNotification(pushSubscription, payload);
+        await sendWebPushNotificationWhatwg(pushSubscription, payload, { vapid });
       } catch (error: any) {
         // If the subscription is invalid/expired (HTTP 410 Gone), we remove it.
         if (error.statusCode === 410 || error.statusCode === 404) {
           console.log('Subscription expired/deleted, removing from DB:', sub.endpoint);
-          await prisma.pushSubscription.delete({ where: { id: sub.id } });
+          await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => null);
         } else {
           console.error('Failed to send push to endpoint:', sub.endpoint, error);
         }

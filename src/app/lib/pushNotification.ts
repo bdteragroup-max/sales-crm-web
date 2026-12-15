@@ -1,22 +1,8 @@
-import webpush from 'web-push';
 import prisma from '@/app/lib/db';
-
-const vapidSubject = process.env.VAPID_SUBJECT || 'mailto:admin@example.com';
-const formattedSubject = vapidSubject.includes('@') && !vapidSubject.startsWith('mailto:') 
-  ? `mailto:${vapidSubject}` 
-  : vapidSubject;
-
-if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
-  try {
-    webpush.setVapidDetails(
-      formattedSubject,
-      process.env.VAPID_PUBLIC_KEY,
-      process.env.VAPID_PRIVATE_KEY
-    );
-  } catch (err) {
-    console.warn("Failed to initialize webpush VAPID details:", err);
-  }
-}
+import {
+  resolveVapidConfig,
+  sendWebPushNotificationWhatwg,
+} from '@/app/lib/whatwgWebPush';
 
 export type PushPayload = {
   title: string; 
@@ -76,32 +62,45 @@ async function _sendPushToUserCore(userId: string, payload: {
     }
   });
 
+  const vapid = resolveVapidConfig('mailto:admin@example.com');
+  if (!vapid) {
+    return;
+  }
+
   const subscriptions = await prisma.pushSubscription.findMany({ 
     where: { userId } 
   }); 
 
   const results = await Promise.allSettled( 
     subscriptions.map(sub => 
-      webpush.sendNotification( 
+      sendWebPushNotificationWhatwg( 
         { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, 
         JSON.stringify({
           title: payload.title,
           body: payload.body,
           url: payload.url,
-          icon: '/logo.png', // Or whichever icon we want
-        }) 
+          icon: '/logo.png',
+        }),
+        { vapid }
       ) 
     ) 
   ); 
 
-  // Automatically delete expired subscriptions 
-  results.forEach(async (result, i) => { 
-    if (result.status === 'rejected' && (result.reason?.statusCode === 410 || result.reason?.statusCode === 404)) {
-      await prisma.pushSubscription.delete({
-        where: { endpoint: subscriptions[i].endpoint }
-      });
-    }
-  });
+  // Automatically delete expired subscriptions
+  await Promise.allSettled(
+    results.map(async (result, i) => {
+      if (
+        result.status === 'rejected' &&
+        (result.reason?.statusCode === 410 || result.reason?.statusCode === 404)
+      ) {
+        await prisma.pushSubscription
+          .delete({
+            where: { endpoint: subscriptions[i].endpoint },
+          })
+          .catch(() => null);
+      }
+    })
+  );
 }
 
 export async function notifyUser(userId: string, payload: PushPayload) {

@@ -1,16 +1,12 @@
-import webpush from 'web-push';
 import prisma from './db';
-
-const publicVapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-const privateVapidKey = process.env.VAPID_PRIVATE_KEY;
-const subject = process.env.VAPID_SUBJECT || 'mailto:bd.teragroup@gmail.com';
-
-if (publicVapidKey && privateVapidKey) {
-  webpush.setVapidDetails(subject, publicVapidKey, privateVapidKey);
-}
+import {
+  resolveVapidConfig,
+  sendWebPushNotificationWhatwg,
+} from './whatwgWebPush';
 
 export async function sendWebPush(userIds: string[], title: string, message: string, url: string = '/jobs') {
-  if (!publicVapidKey || !privateVapidKey) {
+  const vapid = resolveVapidConfig('mailto:bd.teragroup@gmail.com');
+  if (!vapid) {
     console.warn('VAPID keys not configured. Skipping push notification.');
     return;
   }
@@ -37,12 +33,12 @@ export async function sendWebPush(userIds: string[], title: string, message: str
     };
 
     try {
-      await webpush.sendNotification(pushSubscription, payload);
+      await sendWebPushNotificationWhatwg(pushSubscription, payload, { vapid });
     } catch (error: any) {
       console.error(`Error sending push notification to endpoint ${sub.endpoint}:`, error);
       if (error.statusCode === 404 || error.statusCode === 410) {
         // Subscription has expired or is no longer valid, delete it
-        await prisma.pushSubscription.delete({ where: { id: sub.id } });
+        await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => null);
       }
     }
   });
