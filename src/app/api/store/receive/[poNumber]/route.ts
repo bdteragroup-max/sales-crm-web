@@ -103,8 +103,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ po
       }
     });
 
-    // Trigger AP 3-Way Match synchronization in background
-    syncSupplierPaymentsForPO(poNumber).catch(e =>
+    // Trigger AP 3-Way Match synchronization before returning serverless response
+    await syncSupplierPaymentsForPO(poNumber).catch(e =>
       console.error('Error syncing AP on store receive:', e)
     );
 

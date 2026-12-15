@@ -25,12 +25,47 @@ async function getCurrentUser() {
   return null;
 }
 
+const inFlightPoApSync = new Map<string, Promise<{ success: boolean; [key: string]: unknown }>>();
+
+function isSameDecimalMoney(
+  a: Prisma.Decimal | number | string | null | undefined,
+  b: Prisma.Decimal | number | string | null | undefined
+): boolean {
+  return Math.round((Number(a) || 0) * 100) === Math.round((Number(b) || 0) * 100);
+}
+
+function isSameDateTimestamp(a: Date | string | null | undefined, b: Date | string | null | undefined): boolean {
+  const ta = a ? new Date(a).getTime() : null;
+  const tb = b ? new Date(b).getTime() : null;
+  return ta === tb;
+}
+
 /**
  * Synchronize Supplier Payment Tasks for a Purchase Order (Two-Leg AP Engine)
  * - Leg 1: Deposit (if depositAmount > 0)
  * - Leg 2: Remaining Balance (held in AWAITING_GR until 3-way matched)
+ *
+ * Coalesces concurrent calls for the same `poNumber` within the process and skips
+ * no-op database updates when calculated AP fields are already in sync.
  */
 export async function syncSupplierPaymentsForPO(poNumber: string) {
+  const normalizedPo = poNumber.trim();
+  const previous = inFlightPoApSync.get(normalizedPo) ?? Promise.resolve({ success: true });
+  const current = previous
+    .catch(() => ({ success: false }))
+    .then(() => runSyncSupplierPaymentsForPO(normalizedPo));
+
+  inFlightPoApSync.set(normalizedPo, current);
+  try {
+    return await current;
+  } finally {
+    if (inFlightPoApSync.get(normalizedPo) === current) {
+      inFlightPoApSync.delete(normalizedPo);
+    }
+  }
+}
+
+async function runSyncSupplierPaymentsForPO(poNumber: string) {
   const po = await prisma.purchaseOrder.findUnique({
     where: { poNumber },
     include: {
@@ -90,22 +125,35 @@ export async function syncSupplierPaymentsForPO(poNumber: string) {
     const existingDeposit = po.supplierPaymentTasks.find(t => t.paymentType === 'DEPOSIT');
 
     if (existingDeposit) {
-      // Update if not yet paid or cancelled
+      // Update if not yet paid or cancelled and at least one field actually changed
       if (existingDeposit.status !== 'PAID_VERIFIED' && existingDeposit.status !== 'CANCELLED') {
         const hasManualDeferredDate = existingDeposit.note?.includes('[เลื่อนชำระ') && isValidBusinessDate(existingDeposit.dueDate);
         const targetDueDate = hasManualDeferredDate ? existingDeposit.dueDate : depositDueDate;
 
-        const updated = await prisma.supplierPaymentTask.update({
-          where: { id: existingDeposit.id },
-          data: {
-            grossAmount: depCalculated.grossAmount,
-            whtPercent: depCalculated.whtPercent,
-            whtAmount: depCalculated.whtAmount,
-            netPayableAmount: depCalculated.netPayableAmount,
-            dueDate: targetDueDate,
-          }
-        });
-        results.push(updated);
+        const depositNeedsUpdate =
+          !isSameDecimalMoney(existingDeposit.grossAmount, depCalculated.grossAmount) ||
+          !isSameDecimalMoney(existingDeposit.whtPercent, depCalculated.whtPercent) ||
+          !isSameDecimalMoney(existingDeposit.whtAmount, depCalculated.whtAmount) ||
+          !isSameDecimalMoney(existingDeposit.netPayableAmount, depCalculated.netPayableAmount) ||
+          !isSameDateTimestamp(existingDeposit.dueDate, targetDueDate);
+
+        if (depositNeedsUpdate) {
+          const updated = await prisma.supplierPaymentTask.update({
+            where: { id: existingDeposit.id },
+            data: {
+              grossAmount: depCalculated.grossAmount,
+              whtPercent: depCalculated.whtPercent,
+              whtAmount: depCalculated.whtAmount,
+              netPayableAmount: depCalculated.netPayableAmount,
+              dueDate: targetDueDate,
+            }
+          });
+          results.push(updated);
+        } else {
+          results.push(existingDeposit);
+        }
+      } else {
+        results.push(existingDeposit);
       }
     } else {
       const created = await prisma.supplierPaymentTask.create({
@@ -130,7 +178,12 @@ export async function syncSupplierPaymentsForPO(poNumber: string) {
     // If deposit is 0, clean up any stale pending deposit task (preserve paid or cancelled audit history)
     const staleDeposit = po.supplierPaymentTasks.find(t => t.paymentType === 'DEPOSIT');
     if (staleDeposit && staleDeposit.status !== 'PAID_VERIFIED' && staleDeposit.status !== 'CANCELLED') {
-      await prisma.supplierPaymentTask.delete({ where: { id: staleDeposit.id } });
+      await prisma.supplierPaymentTask.deleteMany({
+        where: {
+          id: staleDeposit.id,
+          status: { notIn: ['PAID_VERIFIED', 'CANCELLED'] },
+        }
+      });
     }
   }
 
@@ -205,21 +258,39 @@ export async function syncSupplierPaymentsForPO(poNumber: string) {
       if (existingBalance.status !== 'PAID_VERIFIED' && existingBalance.status !== 'CANCELLED') {
         const hasManualDeferredDate = existingBalance.note?.includes('[เลื่อนชำระ') && isValidBusinessDate(existingBalance.dueDate);
         const targetDueDate = hasManualDeferredDate ? existingBalance.dueDate : balanceDueDate;
+        const targetGoodsReceiptId = completeGR?.id || null;
+        const targetStatus = existingBalance.status === 'APPROVED' ? 'APPROVED' : balanceStatus;
 
-        const updated = await prisma.supplierPaymentTask.update({
-          where: { id: existingBalance.id },
-          data: {
-            grossAmount: balCalculated.grossAmount,
-            whtPercent: balCalculated.whtPercent,
-            whtAmount: balCalculated.whtAmount,
-            netPayableAmount: balCalculated.netPayableAmount,
-            dueDate: targetDueDate,
-            isGoodsReceived,
-            goodsReceiptId: completeGR?.id || null,
-            status: existingBalance.status === 'APPROVED' ? 'APPROVED' : balanceStatus,
-          }
-        });
-        results.push(updated);
+        const balanceNeedsUpdate =
+          !isSameDecimalMoney(existingBalance.grossAmount, balCalculated.grossAmount) ||
+          !isSameDecimalMoney(existingBalance.whtPercent, balCalculated.whtPercent) ||
+          !isSameDecimalMoney(existingBalance.whtAmount, balCalculated.whtAmount) ||
+          !isSameDecimalMoney(existingBalance.netPayableAmount, balCalculated.netPayableAmount) ||
+          !isSameDateTimestamp(existingBalance.dueDate, targetDueDate) ||
+          existingBalance.isGoodsReceived !== isGoodsReceived ||
+          (existingBalance.goodsReceiptId || null) !== targetGoodsReceiptId ||
+          existingBalance.status !== targetStatus;
+
+        if (balanceNeedsUpdate) {
+          const updated = await prisma.supplierPaymentTask.update({
+            where: { id: existingBalance.id },
+            data: {
+              grossAmount: balCalculated.grossAmount,
+              whtPercent: balCalculated.whtPercent,
+              whtAmount: balCalculated.whtAmount,
+              netPayableAmount: balCalculated.netPayableAmount,
+              dueDate: targetDueDate,
+              isGoodsReceived,
+              goodsReceiptId: targetGoodsReceiptId,
+              status: targetStatus,
+            }
+          });
+          results.push(updated);
+        } else {
+          results.push(existingBalance);
+        }
+      } else {
+        results.push(existingBalance);
       }
     } else {
       const created = await prisma.supplierPaymentTask.create({
@@ -245,7 +316,12 @@ export async function syncSupplierPaymentsForPO(poNumber: string) {
     // If balance is 0, clean up any stale pending balance task (never delete paid or cancelled records)
     const staleBalance = po.supplierPaymentTasks.find(t => t.paymentType === 'FINAL_BALANCE');
     if (staleBalance && staleBalance.status !== 'PAID_VERIFIED' && staleBalance.status !== 'CANCELLED') {
-      await prisma.supplierPaymentTask.delete({ where: { id: staleBalance.id } });
+      await prisma.supplierPaymentTask.deleteMany({
+        where: {
+          id: staleBalance.id,
+          status: { notIn: ['PAID_VERIFIED', 'CANCELLED'] },
+        }
+      });
     }
   }
 

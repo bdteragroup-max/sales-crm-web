@@ -375,6 +375,7 @@ type SyncContext = {
   syncedPrs: Set<string>;
   poMap: Map<string, any>;
   prMap: Map<string, any>;
+  apSyncPoNumbers: Set<string>;
 };
 
 /* ========== PR ========== */
@@ -451,7 +452,7 @@ async function syncPO(payload: any, newDocs: NewDoc[], ctx?: SyncContext): Promi
     'PR Number', 'PR', 'PRNumber', 'pr_number',
     'อ้างอิง PR', 'เลขที่ PR', 'เลข PR', 'เลขที่ PR (ref)',
   ]);
-  const prNumber = rawPr ? cleanDocNo(rawPr) : null;
+  const prNumber = rawPr ? cleanDocNo(rawPr) : undefined;
 
   const rowNo = parseNumber(r.read(['No', 'Number', 'ลำดับ']));
   const note = r.read(['Note', 'Remarks', 'หมายเหตุ']);
@@ -514,6 +515,12 @@ async function syncPO(payload: any, newDocs: NewDoc[], ctx?: SyncContext): Promi
     rawTotal = Math.abs(rawDeposit);
   }
 
+  const hasAnyAmountInput =
+    rawTotal !== undefined ||
+    rawDeposit !== undefined ||
+    rawRemaining !== undefined ||
+    rawPayment1 !== undefined;
+
   const normalizedAmounts = normalizePOPaymentAmounts(
     rawTotal || 0,
     rawDeposit !== undefined ? rawDeposit : rawPayment1,
@@ -538,8 +545,12 @@ async function syncPO(payload: any, newDocs: NewDoc[], ctx?: SyncContext): Promi
     vendorName: r.read(['Vendor Name', 'Vendor', 'Supplier', 'ผู้ขาย', 'ชื่อผู้ขาย', 'ร้านค้า', 'ซัพพลายเออร์', 'บริษัทผู้ขาย']),
     accountNumber,
     totalAmount: rawTotal,
-    depositAmount: normalizedAmounts.depositAmount > 0 ? normalizedAmounts.depositAmount : null,
-    remainingAmount: normalizedAmounts.remainingAmount > 0 ? normalizedAmounts.remainingAmount : null,
+    depositAmount: hasAnyAmountInput
+      ? (normalizedAmounts.depositAmount > 0 ? normalizedAmounts.depositAmount : null)
+      : undefined,
+    remainingAmount: hasAnyAmountInput
+      ? (normalizedAmounts.remainingAmount > 0 ? normalizedAmounts.remainingAmount : null)
+      : undefined,
     payment1: rawPayment1,
     creditTerm,
     jobName: resolvedJobName,
@@ -612,7 +623,11 @@ async function syncPO(payload: any, newDocs: NewDoc[], ctx?: SyncContext): Promi
       const created = await prisma.purchaseOrder.create({ data: { poNumber, ...data, ...receiveFields } });
       if (ctx?.poMap) ctx.poMap.set(poNumber, created);
       newDocs.push({ type: 'PO', number: poNumber });
-      syncSupplierPaymentsForPO(poNumber).catch(e => console.error('Error syncing AP on PO create:', e));
+      if (ctx) {
+        ctx.apSyncPoNumbers.add(poNumber);
+      } else {
+        await syncSupplierPaymentsForPO(poNumber).catch(e => console.error('Error syncing AP on PO create:', e));
+      }
       return { ok: true, row: r.rowNumber, key: poNumber, action: 'created' };
     } catch (e: any) {
       if (e?.code !== 'P2002') throw e;
@@ -639,12 +654,16 @@ async function syncPO(payload: any, newDocs: NewDoc[], ctx?: SyncContext): Promi
 
   const updated = await prisma.purchaseOrder.update({ where: { id: existing.id }, data: changed });
   if (ctx?.poMap) ctx.poMap.set(poNumber, updated);
-  syncSupplierPaymentsForPO(poNumber).catch(e => console.error('Error syncing AP on PO update:', e));
+  if (ctx) {
+    ctx.apSyncPoNumbers.add(poNumber);
+  } else {
+    await syncSupplierPaymentsForPO(poNumber).catch(e => console.error('Error syncing AP on PO update:', e));
+  }
   return { ok: true, row: r.rowNumber, key: poNumber, action: 'updated' };
 }
 
 /* ========== GR ========== */
-async function syncGR(payload: any): Promise<RowResult> {
+async function syncGR(payload: any, ctx?: SyncContext): Promise<RowResult> {
   const r = makeReader(payload);
 
   const rawPo = r.read([
@@ -656,11 +675,21 @@ async function syncGR(payload: any): Promise<RowResult> {
 
   const seqVal = parseNumber(r.read(['No', 'Number', 'ลำดับ', 'ลำดับที่'])) || 0;
 
-  await prisma.purchaseOrder.upsert({
-    where: { poNumber },
-    update: {},
-    create: { poNumber },
-  });
+  let existingPo = ctx?.poMap?.get(poNumber);
+  if (!existingPo) {
+    existingPo = await prisma.purchaseOrder.findUnique({
+      where: { poNumber },
+      select: { id: true, poNumber: true },
+    });
+    if (!existingPo) {
+      existingPo = await prisma.purchaseOrder.upsert({
+        where: { poNumber },
+        update: {},
+        create: { poNumber },
+      });
+    }
+    if (ctx?.poMap) ctx.poMap.set(poNumber, existingPo);
+  }
 
   const isCompleteStr = String(r.read(['Complete Delivery', 'ส่งครบ']) ?? '');
   const isIncompleteStr = String(r.read(['Incomplete Delivery', 'ส่งไม่ครบ']) ?? '');
@@ -692,7 +721,11 @@ async function syncGR(payload: any): Promise<RowResult> {
     await prisma.goodsReceipt.create({
       data: { poNumber, sequenceNo: seqVal, ...fields },
     });
-    syncSupplierPaymentsForPO(poNumber).catch(e => console.error('Error syncing AP on GR create:', e));
+    if (ctx) {
+      ctx.apSyncPoNumbers.add(poNumber);
+    } else {
+      await syncSupplierPaymentsForPO(poNumber).catch(e => console.error('Error syncing AP on GR create:', e));
+    }
     return { ok: true, row: r.rowNumber, key: `${poNumber}#${seqVal}`, action: 'created' };
   }
 
@@ -702,7 +735,11 @@ async function syncGR(payload: any): Promise<RowResult> {
   }
 
   await prisma.goodsReceipt.update({ where: { id: existing.id }, data: changed });
-  syncSupplierPaymentsForPO(poNumber).catch(e => console.error('Error syncing AP on GR update:', e));
+  if (ctx) {
+    ctx.apSyncPoNumbers.add(poNumber);
+  } else {
+    await syncSupplierPaymentsForPO(poNumber).catch(e => console.error('Error syncing AP on GR update:', e));
+  }
   return { ok: true, row: r.rowNumber, key: `${poNumber}#${seqVal}`, action: 'updated' };
 }
 
@@ -712,7 +749,7 @@ async function syncRow(payload: any, newDocs: NewDoc[], ctx?: SyncContext): Prom
     switch (payload?.type) {
       case 'PR': return await syncPR(payload, newDocs, ctx);
       case 'PO': return await syncPO(payload, newDocs, ctx);
-      case 'GR': return await syncGR(payload);
+      case 'GR': return await syncGR(payload, ctx);
       default:
         return { ok: false, row: payload?.__row, error: `Invalid type: ${payload?.type}` };
     }
@@ -768,6 +805,12 @@ export async function POST(req: NextRequest) {
     } else if (row?.type === 'PR') {
       const rawPr = r.read(['PR Number', 'PR', 'PRNumber', 'pr_number', 'เลขที่ PR', 'เลข PR'], ['เลขที่pr']);
       if (rawPr) prKeys.push(cleanDocNo(rawPr));
+    } else if (row?.type === 'GR') {
+      const rawPo = r.read([
+        'PO Number', 'PO', 'PONumber', 'po_number',
+        'เลขที่ใบสั่งซื้อ', 'เลขที่สั่งซื้อ', 'เลข PO',
+      ]);
+      if (rawPo) poKeys.push(cleanDocNo(rawPo));
     }
   }
 
@@ -779,13 +822,33 @@ export async function POST(req: NextRequest) {
   const ctx: SyncContext = {
     syncedPrs: new Set<string>(existingPRs.map(p => p.prNumber)),
     poMap: new Map<string, any>(existingPOs.map(p => [p.poNumber, p])),
-    prMap: new Map<string, any>(existingPRs.map(p => [p.prNumber, p]))
+    prMap: new Map<string, any>(existingPRs.map(p => [p.prNumber, p])),
+    apSyncPoNumbers: new Set<string>(),
   };
 
   // เรียงลำดับทีละแถวโดยตั้งใจ — การยิงขนานคือต้นเหตุที่ create ชน unique
   // constraint ตอนหลายแถวอ้าง PR ใบเดียวกัน
   for (const row of rows) {
     results.push(await syncRow(row, newDocs, ctx));
+  }
+
+  // ซิงค์รายการเจ้าหนี้ (AP) แบบรวมชุดต่อ PO และจำกัด Concurrency ไม่ให้เกินขนาด Connection Pool
+  // พร้อมรอให้เสร็จก่อนปิด Serverless Request เพื่อป้องกัน Connection ถูกตัดกลางคันบน Vercel
+  if (ctx.apSyncPoNumbers.size > 0) {
+    const poList = Array.from(ctx.apSyncPoNumbers);
+    const AP_SYNC_CONCURRENCY = 3;
+    for (let i = 0; i < poList.length; i += AP_SYNC_CONCURRENCY) {
+      const chunk = poList.slice(i, i + AP_SYNC_CONCURRENCY);
+      await Promise.allSettled(
+        chunk.map(async (poNum) => {
+          try {
+            await syncSupplierPaymentsForPO(poNum);
+          } catch (e) {
+            console.error(`Error syncing AP for PO ${poNum}:`, e);
+          }
+        })
+      );
+    }
   }
 
   await notifyNewDocs(newDocs);
