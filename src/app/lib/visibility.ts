@@ -71,6 +71,17 @@ export function getCompanyWhereClause(user: UserContext): Prisma.CompanyWhereInp
             }
           }
         });
+        orConditions.push({
+          quotations: {
+            some: {
+              salesperson: {
+                employeeSale: {
+                  branch: userBranch
+                }
+              }
+            }
+          }
+        });
       }
 
       return { OR: orConditions };
@@ -80,11 +91,13 @@ export function getCompanyWhereClause(user: UserContext): Prisma.CompanyWhereInp
     }
   }
 
-  // 3. Everyone else sees only what is assigned to them (or unassigned)
+  // 3. Everyone else sees companies assigned to them, unassigned companies,
+  // or companies where they are the responsible salesperson on a quotation/deal
   return {
     OR: [
       { assignedUserId: user.id },
-      { assignedUserId: null }
+      { assignedUserId: null },
+      { quotations: { some: { salespersonId: user.id } } },
     ]
   };
 }

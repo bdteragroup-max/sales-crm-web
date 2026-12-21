@@ -2,7 +2,12 @@ import { decrypt } from '@/app/lib/session'
 import { cookies } from 'next/headers'
 import prisma from '@/app/lib/db'
 import { getCompanyWhereClause } from '@/app/lib/visibility';
-import { isMarketingManager as checkMarketingManager, isSalesOrMarketingManager } from '@/app/lib/roleHelper';
+import {
+  isMarketingManager as checkMarketingManager,
+  isReadOnlyExecutive,
+  isSalesOrMarketingManager,
+  isSuperUser,
+} from '@/app/lib/roleHelper';
 import { getRecursiveSubordinateEmpIds } from '@/app/lib/subordinates';
 import { teraDb } from '@/app/lib/teraDb';
 import { redirect } from 'next/navigation'
@@ -72,7 +77,7 @@ export default async function PipelinePage({
         orderBy: { fullName: 'asc' }
       })
     } else {
-      // Fetch manager's subordinates from HR database (supports multi-tier hierarchy)
+      // Fetch manager's subordinates from HR database + teamLeader mapping (consistent with /sales)
       const subEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId);
 
       teamMembers = await prisma.user.findMany({
@@ -80,6 +85,7 @@ export default async function PipelinePage({
           isActive: true,
           OR: [
             { employeeId: { in: subEmpIds } },
+            { employeeSale: { teamLeader: user.fullName } },
             { id: user.id }
           ]
         },
@@ -91,20 +97,28 @@ export default async function PipelinePage({
     teamMembers = [{ id: user.id, fullName: user.fullName }]
   }
 
-  // Managers see their subordinates' records + their own; Reps see their own; Non-sales see everything
+  // Managers see their subordinates' records + their own; Reps always see deals where they are salespersonId
+  // (even when the Company record was originally assigned to Telesales / another rep), plus unassigned deals on visible companies.
+  const isFullAccess = isSuperUser(user.role) || isReadOnlyExecutive(user.role);
   let whereClause: any = {};
-  if (isSalesManager) {
+  if (isFullAccess) {
+    whereClause = {};
+  } else if (isSalesManager) {
     if (isMarketingManager) {
       // Marketing Manager can see everything (like SUPER_ADMIN), and UI handles branch filtering
       whereClause = {};
     } else {
       const allSubEmpIds = await getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true });
-      const allTeamUsers = allSubEmpIds.length > 0
-        ? await prisma.user.findMany({
-            where: { employeeId: { in: allSubEmpIds } },
-            select: { id: true },
-          })
-        : [];
+      const allTeamUsers = await prisma.user.findMany({
+        where: {
+          OR: [
+            ...(allSubEmpIds.length > 0 ? [{ employeeId: { in: allSubEmpIds } }] : []),
+            { employeeSale: { teamLeader: user.fullName } },
+            { id: user.id },
+          ],
+        },
+        select: { id: true },
+      });
       const allTeamIds = Array.from(new Set([...teamMembers.map(t => t.id), ...allTeamUsers.map(u => u.id), user.id]));
       const userBranch = user.employeeSale?.branch;
       if (userBranch) {
@@ -117,7 +131,8 @@ export default async function PipelinePage({
                 { salespersonId: null },
                 {
                   OR: [
-                    { company: { assignedUserId: { in: allTeamIds } } }
+                    { company: { assignedUserId: { in: allTeamIds } } },
+                    { company: { assignedUserId: null } },
                   ]
                 }
               ]
@@ -129,15 +144,27 @@ export default async function PipelinePage({
       }
     }
   } else if (isSales && !isServiceManager) {
-    whereClause = { OR: [{ salespersonId: user.id }, { salespersonId: null }] };
-  }
-  
-  // Apply company-level visibility to all quotations (Except Managers/Marketing which need full pipeline access to match Admin totals)
-  if (!isSalesManager) {
-    whereClause.company = getCompanyWhereClause(user as any);
+    whereClause = {
+      OR: [
+        { salespersonId: user.id },
+        {
+          AND: [
+            { salespersonId: null },
+            { company: getCompanyWhereClause(user as any) },
+          ],
+        },
+      ],
+    };
+  } else if (!isServiceManager) {
+    whereClause = {
+      OR: [
+        { salespersonId: user.id },
+        { company: getCompanyWhereClause(user as any) },
+      ],
+    };
   }
 
-  // Parse Date Filters
+  // Parse Date Filters (aligned to Asia/Bangkok timezone UTC+7)
   const dateField = (resolvedParams.dateField as string) || 'statusChangedAt'
   const preset = resolvedParams.preset as string | undefined
   const dateFromParam = resolvedParams.dateFrom as string | undefined
@@ -147,25 +174,47 @@ export default async function PipelinePage({
   let from: Date | undefined
   let to: Date | undefined
 
-  const now = new Date()
+  const pad2 = (n: number) => String(n).padStart(2, '0')
+  const bkkNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Bangkok' }))
+  const curYear = bkkNow.getFullYear()
+  const curMonth = bkkNow.getMonth() + 1
+  const curMonthLastDay = new Date(curYear, curMonth, 0).getDate()
+
   if (preset === 'thisMonth') {
-    from = new Date(now.getFullYear(), now.getMonth(), 1)
-    to = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999)
+    from = new Date(`${curYear}-${pad2(curMonth)}-01T00:00:00+07:00`)
+    to = new Date(`${curYear}-${pad2(curMonth)}-${pad2(curMonthLastDay)}T23:59:59.999+07:00`)
   } else if (preset === '3months') {
-    from = new Date(now.getFullYear(), now.getMonth() - 3, 1)
-    to = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999)
+    const start3 = new Date(curYear, bkkNow.getMonth() - 3, 1)
+    from = new Date(`${start3.getFullYear()}-${pad2(start3.getMonth() + 1)}-01T00:00:00+07:00`)
+    to = new Date(`${curYear}-${pad2(curMonth)}-${pad2(curMonthLastDay)}T23:59:59.999+07:00`)
   } else if (preset === 'custom' && dateFromParam && dateToParam) {
-    const [fromYear, fromMonth, fromDay] = dateFromParam.split('-').map(Number)
-    const [toYear, toMonth, toDay] = dateToParam.split('-').map(Number)
-    from = new Date(fromYear, fromMonth - 1, fromDay)
-    to = new Date(toYear, toMonth - 1, toDay, 23, 59, 59, 999)
+    from = new Date(`${dateFromParam}T00:00:00+07:00`)
+    to = new Date(`${dateToParam}T23:59:59.999+07:00`)
   }
 
-  const dateFilter = from && to ? {
-    [dateField]: { gte: from, lte: to }
-  } : {}
+  const dateFilter =
+    from && to
+      ? dateField === 'statusChangedAt'
+        ? {
+            OR: [
+              { statusChangedAt: { gte: from, lte: to } },
+              { statusChangedAt: null, updatedAt: { gte: from, lte: to } },
+            ],
+          }
+        : {
+            [dateField]: { gte: from, lte: to },
+          }
+      : {}
 
-  const finalWhereClause = { ...whereClause, ...dateFilter }
+  const andConditions: any[] = []
+  if (Object.keys(whereClause).length > 0) andConditions.push(whereClause)
+  if (Object.keys(dateFilter).length > 0) andConditions.push(dateFilter)
+  const finalWhereClause =
+    andConditions.length === 0
+      ? {}
+      : andConditions.length === 1
+        ? andConditions[0]
+        : { AND: andConditions }
 
   console.log("PIPELINE PAGE FILTER:", JSON.stringify(finalWhereClause, null, 2))
 
