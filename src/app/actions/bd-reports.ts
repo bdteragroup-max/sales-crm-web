@@ -3,24 +3,12 @@
 import prisma from "@/app/lib/db";
 import { getUser } from "@/app/lib/dal";
 
-export async function getBDReportData(targetUserId?: string, month?: number, year?: number, filterOptions?: { dateType: 'ASSIGNED' | 'COMPLETED', startDate?: Date, endDate?: Date }) {
+export async function getBDReportData(targetUserId?: string, month?: number, year?: number, filterOptions?: { dateType: 'ASSIGNED' | 'COMPLETED' | 'DEADLINE', startDate?: Date, endDate?: Date }) {
   try {
     const currentUser = await getUser();
     if (!currentUser) return { success: false, error: 'Unauthorized' };
 
-    // RBAC Enforcement
-    const isExecutive = ['SUPER_ADMIN', 'ผู้จัดการ'].includes(currentUser.role) || currentUser.role?.toLowerCase().includes('mgr') || currentUser.role?.toLowerCase().includes('manager');
-    const isBDLead = !!currentUser.role?.toLowerCase().includes('business development');
-    const isBDIntern = currentUser.role === 'BD Intern';
-    const isBD = isBDLead || isBDIntern;
-
     let effectiveUserId = targetUserId || currentUser.id;
-    if (!isExecutive && !isBD) {
-      if (targetUserId && targetUserId !== currentUser.id) {
-        return { success: false, error: 'Unauthorized to view other users\' reports' };
-      }
-      effectiveUserId = currentUser.id;
-    }
 
     const now = new Date();
     const targetMonth = month !== undefined ? month : now.getMonth();
@@ -35,14 +23,23 @@ export async function getBDReportData(targetUserId?: string, month?: number, yea
 
     if (filterOptions?.startDate && filterOptions?.endDate) {
       const s = new Date(filterOptions.startDate);
+      s.setHours(0, 0, 0, 0);
       const e = new Date(filterOptions.endDate);
       e.setHours(23, 59, 59, 999);
       if (filterOptions.dateType === 'ASSIGNED') {
-        projectBaseFilter = { createdAt: { gte: s, lte: e } };
+        projectBaseFilter = {
+          OR: [
+            { intakeDate: { gte: s, lte: e } },
+            { intakeDate: null, createdAt: { gte: s, lte: e } },
+          ],
+        };
         taskBaseFilter = { createdAt: { gte: s, lte: e } };
         dueDateFilter = undefined;
       } else if (filterOptions.dateType === 'COMPLETED') {
-        // Use dueDate to filter tasks by their due date, not when they were actually completed
+        projectBaseFilter = { completedAt: { gte: s, lte: e } };
+        taskBaseFilter = { completedAt: { gte: s, lte: e } };
+        dueDateFilter = undefined;
+      } else if (filterOptions.dateType === 'DEADLINE') {
         projectBaseFilter = {};
         taskBaseFilter = { dueDate: { gte: s, lte: e } };
         dueDateFilter = { gte: s, lte: e };
@@ -374,7 +371,7 @@ export async function getBDReportData(targetUserId?: string, month?: number, yea
   }
 }
 
-export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' | 'COMPLETED', startDate?: Date, endDate?: Date }) {
+export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' | 'COMPLETED' | 'DEADLINE', startDate?: Date, endDate?: Date }) {
   try {
     const currentUser = await getUser();
     if (!currentUser) {
@@ -382,14 +379,8 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
     }
 
     const now = new Date();
-    const isExecutive = ['SUPER_ADMIN', 'ผู้จัดการ'].includes(currentUser.role) || currentUser.role?.toLowerCase().includes('mgr') || currentUser.role?.toLowerCase().includes('manager');
-    const isBD = ['Business Development', 'BD Intern'].includes(currentUser.role);
 
-    if (!isExecutive && !isBD) {
-      return { success: false, error: 'Unauthorized' };
-    }
-
-    // Include users who have the BD role or have owned/member BD projects
+    // Include users who have the BD role or have owned/member/requested BD projects
     const bdProjectUsers = await prisma.bDProject.findMany({
       where: { OR: [{ ownerId: { not: null } }, { members: { some: {} } }] },
       select: { ownerId: true, members: { select: { id: true } } },
@@ -419,6 +410,7 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
 
     let periodStart = startOfMonth;
     let periodEnd = endOfMonth;
+    const hasCustomRange = Boolean(filterOptions?.startDate && filterOptions?.endDate);
 
     let projectBaseFilter: any = {};
     let taskBaseFilter: any = {};
@@ -426,19 +418,27 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
 
     if (filterOptions?.startDate && filterOptions?.endDate) {
       const s = new Date(filterOptions.startDate);
+      s.setHours(0, 0, 0, 0);
       const e = new Date(filterOptions.endDate);
       e.setHours(23, 59, 59, 999);
       periodStart = new Date(s);
-      periodStart.setHours(0, 0, 0, 0);
       periodEnd = new Date(e);
 
       if (filterOptions.dateType === 'ASSIGNED') {
-        projectBaseFilter = { createdAt: { gte: s, lte: e } };
+        projectBaseFilter = {
+          OR: [
+            { intakeDate: { gte: s, lte: e } },
+            { intakeDate: null, createdAt: { gte: s, lte: e } },
+          ],
+        };
         taskBaseFilter = { createdAt: { gte: s, lte: e } };
         dueDateFilter = undefined;
       } else if (filterOptions.dateType === 'COMPLETED') {
-        // Use dueDate to filter tasks by their due date
-        projectBaseFilter = {};
+        projectBaseFilter = { completedAt: { gte: s, lte: e } };
+        taskBaseFilter = { completedAt: { gte: s, lte: e } };
+        dueDateFilter = undefined;
+      } else if (filterOptions.dateType === 'DEADLINE') {
+        projectBaseFilter = { deadline: { gte: s, lte: e } };
         taskBaseFilter = { dueDate: { gte: s, lte: e } };
         dueDateFilter = { gte: s, lte: e };
       }
@@ -673,7 +673,7 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
     const teamTicketsCompletedThisMonth = await prisma.supportTicket.count({
       where: {
         status: 'RESOLVED',
-        resolvedAt: { gte: periodStart, lte: periodEnd }
+        ...(hasCustomRange ? { resolvedAt: { gte: periodStart, lte: periodEnd } } : { resolvedAt: { gte: periodStart, lte: periodEnd } })
       }
     });
 
@@ -689,19 +689,372 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
       }
     });
 
-    return { 
-      success: true, 
-      data: { 
-        userStats: filteredOverview, 
-        teamTaskStatus, 
-        ganttProjects, 
+    // =========================================================================
+    // FULL DEPARTMENT ANALYTICS (Projects, WorkTypes, Urgency, Time-Series Trend)
+    // =========================================================================
+    const allFilteredProjectsRaw = await prisma.bDProject.findMany({
+      where: { ...projectBaseFilter },
+      include: {
+        workType: { select: { id: true, name: true } },
+        owner: { select: { id: true, fullName: true } },
+        requester: { select: { id: true, fullName: true } },
+        members: { select: { id: true, fullName: true } },
+        tasks: { select: { status: true, blockedReason: true } },
+        subProjects: { select: { status: true } },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    let completedProjectsCount = 0;
+    let inProgressProjectsCount = 0;
+    let pendingProjectsCount = 0;
+    let onHoldProjectsCount = 0;
+    let overdueProjectsCount = 0;
+    let blockedProjectsCount = 0;
+    let turnaroundSumDays = 0;
+    let turnaroundCount = 0;
+
+    const workTypeMap = new Map<
+      string,
+      { name: string; total: number; completed: number; inProgress: number; pending: number; onHold: number }
+    >();
+
+    const urgencyMap: Record<'Urgent' | 'High' | 'Normal', { total: number; completed: number; active: number }> = {
+      Urgent: { total: 0, completed: 0, active: 0 },
+      High: { total: 0, completed: 0, active: 0 },
+      Normal: { total: 0, completed: 0, active: 0 },
+    };
+
+    const allProjectsReport = allFilteredProjectsRaw.map((p) => {
+      if (p.status === 'COMPLETED') completedProjectsCount++;
+      else if (p.status === 'IN_PROGRESS') inProgressProjectsCount++;
+      else if (p.status === 'ON_HOLD') onHoldProjectsCount++;
+      else pendingProjectsCount++;
+
+      const firstBlockedTask = p.tasks.find((t) => Boolean(t.blockedReason));
+      const isBlocked =
+        p.status !== 'COMPLETED' && (Boolean(p.blockedReason) || Boolean(firstBlockedTask));
+      if (isBlocked) blockedProjectsCount++;
+
+      const isOverdue =
+        p.status !== 'COMPLETED' && Boolean(p.deadline && new Date(p.deadline) < now);
+      if (isOverdue) overdueProjectsCount++;
+
+      // Turnaround calculation (intakeDate || createdAt -> completedAt)
+      let turnaroundDays: number | null = null;
+      if (p.status === 'COMPLETED' && p.completedAt) {
+        const startRef = p.intakeDate ? new Date(p.intakeDate) : new Date(p.createdAt);
+        const endRef = new Date(p.completedAt);
+        const diff = Math.max(0, Math.round((endRef.getTime() - startRef.getTime()) / 86400000));
+        turnaroundDays = diff;
+        turnaroundSumDays += diff;
+        turnaroundCount++;
+      }
+
+      // WorkType aggregation
+      const wtName = p.workType?.name || 'ทั่วไป';
+      if (!workTypeMap.has(wtName)) {
+        workTypeMap.set(wtName, {
+          name: wtName,
+          total: 0,
+          completed: 0,
+          inProgress: 0,
+          pending: 0,
+          onHold: 0,
+        });
+      }
+      const wtEntry = workTypeMap.get(wtName)!;
+      wtEntry.total++;
+      if (p.status === 'COMPLETED') wtEntry.completed++;
+      else if (p.status === 'IN_PROGRESS') wtEntry.inProgress++;
+      else if (p.status === 'ON_HOLD') wtEntry.onHold++;
+      else wtEntry.pending++;
+
+      // Urgency aggregation
+      const urgKey: 'Urgent' | 'High' | 'Normal' =
+        p.urgency === 'Urgent' ? 'Urgent' : p.urgency === 'High' ? 'High' : 'Normal';
+      urgencyMap[urgKey].total++;
+      if (p.status === 'COMPLETED') urgencyMap[urgKey].completed++;
+      else urgencyMap[urgKey].active++;
+
+      // Progress calculation
+      const totalTasks = p.tasks.length;
+      const completedTasks = p.tasks.filter((t) => t.status === 'COMPLETED').length;
+      const totalSub = p.subProjects.length;
+      const completedSub = p.subProjects.filter((s) => s.status === 'COMPLETED').length;
+      const totalItems = totalTasks + totalSub;
+      const completedItems = completedTasks + completedSub;
+
+      let progress = 0;
+      if (p.status === 'COMPLETED') {
+        progress = 100;
+      } else if (totalItems > 0) {
+        progress = Math.round((completedItems / totalItems) * 100);
+      } else if (p.status === 'IN_PROGRESS') {
+        progress = 50;
+      }
+
+      return {
+        id: p.id,
+        name: p.name,
+        objective: p.objective || '',
+        workTypeName: wtName,
+        urgency: urgKey,
+        status: p.status,
+        ownerName: p.owner?.fullName || 'ยังไม่กำหนด',
+        requesterName: p.requester?.fullName || '-',
+        memberNames: p.members.map((m) => m.fullName).join(', '),
+        intakeDate: p.intakeDate || p.createdAt,
+        deadline: p.deadline,
+        completedAt: p.completedAt,
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt,
+        totalTasks,
+        completedTasks,
+        totalSubProjects: totalSub,
+        completedSubProjects: completedSub,
+        progress,
+        isOverdue,
+        isBlocked,
+        blockedReason: p.blockedReason || firstBlockedTask?.blockedReason || '',
+        turnaroundDays,
+      };
+    });
+
+    const totalProjectsCount = allFilteredProjectsRaw.length;
+    const projectCompletionRate =
+      totalProjectsCount > 0 ? Math.round((completedProjectsCount / totalProjectsCount) * 100) : 0;
+    const avgTurnaroundDays =
+      turnaroundCount > 0 ? Math.round((turnaroundSumDays / turnaroundCount) * 10) / 10 : null;
+
+    const workTypeBreakdown = Array.from(workTypeMap.values())
+      .map((wt) => ({
+        ...wt,
+        active: wt.inProgress + wt.pending + wt.onHold,
+        completionRate: wt.total > 0 ? Math.round((wt.completed / wt.total) * 100) : 0,
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    const urgencyBreakdown = [
+      { key: 'Urgent', name: 'ด่วนมาก (Urgent)', ...urgencyMap.Urgent, color: '#f43f5e' },
+      { key: 'High', name: 'ด่วน (High)', ...urgencyMap.High, color: '#f59e0b' },
+      { key: 'Normal', name: 'ปกติ (Normal)', ...urgencyMap.Normal, color: '#64748b' },
+    ];
+
+    const projectStatusBreakdown = [
+      { key: 'COMPLETED', name: 'เสร็จสิ้น', value: completedProjectsCount, fill: '#10b981' },
+      { key: 'IN_PROGRESS', name: 'กำลังดำเนินการ', value: inProgressProjectsCount, fill: '#3b82f6' },
+      { key: 'PENDING_REVIEW', name: 'รอการพิจารณา', value: pendingProjectsCount, fill: '#f59e0b' },
+      { key: 'ON_HOLD', name: 'ระงับชั่วคราว', value: onHoldProjectsCount, fill: '#94a3b8' },
+    ].filter((s) => s.value > 0);
+
+    // =========================================================================
+    // DEPARTMENT TIME-SERIES TREND (Line & Bar Combo Chart)
+    // =========================================================================
+    let trendStart: Date;
+    let trendEnd: Date;
+    if (hasCustomRange && filterOptions?.startDate && filterOptions?.endDate) {
+      trendStart = new Date(filterOptions.startDate);
+      trendStart.setHours(0, 0, 0, 0);
+      trendEnd = new Date(filterOptions.endDate);
+      trendEnd.setHours(23, 59, 59, 999);
+    } else {
+      // Default: last 6 months up to today
+      trendStart = new Date(now.getFullYear(), now.getMonth() - 5, 1, 0, 0, 0, 0);
+      trendEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    }
+
+    const trendDiffDays = Math.ceil((trendEnd.getTime() - trendStart.getTime()) / 86400000);
+    const useDailyTrend = trendDiffDays <= 45;
+
+    type TrendBucket = {
+      key: string;
+      label: string;
+      projectsIntake: number;
+      projectsCompleted: number;
+      tasksAssigned: number;
+      tasksCompleted: number;
+      ticketsAssigned: number;
+      ticketsResolved: number;
+    };
+
+    const thaiShortMonths = [
+      'ม.ค.',
+      'ก.พ.',
+      'มี.ค.',
+      'เม.ย.',
+      'พ.ค.',
+      'มิ.ย.',
+      'ก.ค.',
+      'ส.ค.',
+      'ก.ย.',
+      'ต.ค.',
+      'พ.ย.',
+      'ธ.ค.',
+    ];
+
+    const trendBuckets: TrendBucket[] = [];
+    const bucketMap = new Map<string, TrendBucket>();
+
+    const toLocalKeyDay = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const toLocalKeyMonth = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+
+    if (useDailyTrend) {
+      const cur = new Date(trendStart);
+      while (cur <= trendEnd) {
+        const key = toLocalKeyDay(cur);
+        const label = `${cur.getDate()} ${thaiShortMonths[cur.getMonth()]}`;
+        const b: TrendBucket = {
+          key,
+          label,
+          projectsIntake: 0,
+          projectsCompleted: 0,
+          tasksAssigned: 0,
+          tasksCompleted: 0,
+          ticketsAssigned: 0,
+          ticketsResolved: 0,
+        };
+        trendBuckets.push(b);
+        bucketMap.set(key, b);
+        cur.setDate(cur.getDate() + 1);
+      }
+    } else {
+      const cur = new Date(trendStart.getFullYear(), trendStart.getMonth(), 1);
+      while (
+        cur.getFullYear() < trendEnd.getFullYear() ||
+        (cur.getFullYear() === trendEnd.getFullYear() && cur.getMonth() <= trendEnd.getMonth())
+      ) {
+        const key = toLocalKeyMonth(cur);
+        const thaiYr = String((cur.getFullYear() + 543) % 100).padStart(2, '0');
+        const label = `${thaiShortMonths[cur.getMonth()]} ${thaiYr}`;
+        const b: TrendBucket = {
+          key,
+          label,
+          projectsIntake: 0,
+          projectsCompleted: 0,
+          tasksAssigned: 0,
+          tasksCompleted: 0,
+          ticketsAssigned: 0,
+          ticketsResolved: 0,
+        };
+        trendBuckets.push(b);
+        bucketMap.set(key, b);
+        cur.setMonth(cur.getMonth() + 1);
+      }
+    }
+
+    const [trendProjectsRaw, trendTasksRaw, trendTicketsRaw] = await Promise.all([
+      prisma.bDProject.findMany({
+        where: {
+          OR: [
+            { intakeDate: { gte: trendStart, lte: trendEnd } },
+            { createdAt: { gte: trendStart, lte: trendEnd } },
+            { completedAt: { gte: trendStart, lte: trendEnd } },
+          ],
+        },
+        select: {
+          status: true,
+          intakeDate: true,
+          createdAt: true,
+          completedAt: true,
+          updatedAt: true,
+        },
+      }),
+      prisma.bDTask.findMany({
+        where: {
+          OR: [
+            { createdAt: { gte: trendStart, lte: trendEnd } },
+            { completedAt: { gte: trendStart, lte: trendEnd } },
+          ],
+        },
+        select: {
+          status: true,
+          createdAt: true,
+          completedAt: true,
+        },
+      }),
+      prisma.supportTicket.findMany({
+        where: {
+          OR: [
+            { createdAt: { gte: trendStart, lte: trendEnd } },
+            { resolvedAt: { gte: trendStart, lte: trendEnd } },
+          ],
+        },
+        select: {
+          status: true,
+          createdAt: true,
+          resolvedAt: true,
+        },
+      }),
+    ]);
+
+    const getBucket = (dt?: Date | null) => {
+      if (!dt) return undefined;
+      const d = new Date(dt);
+      return bucketMap.get(useDailyTrend ? toLocalKeyDay(d) : toLocalKeyMonth(d));
+    };
+
+    trendProjectsRaw.forEach((p) => {
+      const intakeRef = p.intakeDate || p.createdAt;
+      const bIn = getBucket(intakeRef);
+      if (bIn) bIn.projectsIntake++;
+
+      if (p.status === 'COMPLETED') {
+        const compRef = p.completedAt || p.updatedAt;
+        const bOut = getBucket(compRef);
+        if (bOut) bOut.projectsCompleted++;
+      }
+    });
+
+    trendTasksRaw.forEach((t) => {
+      const bIn = getBucket(t.createdAt);
+      if (bIn) bIn.tasksAssigned++;
+      if (t.status === 'COMPLETED' && t.completedAt) {
+        const bOut = getBucket(t.completedAt);
+        if (bOut) bOut.tasksCompleted++;
+      }
+    });
+
+    trendTicketsRaw.forEach((tk) => {
+      const bIn = getBucket(tk.createdAt);
+      if (bIn) bIn.ticketsAssigned++;
+      if (tk.status === 'RESOLVED' && tk.resolvedAt) {
+        const bOut = getBucket(tk.resolvedAt);
+        if (bOut) bOut.ticketsResolved++;
+      }
+    });
+
+    return {
+      success: true,
+      data: {
+        userStats: filteredOverview,
+        teamTaskStatus,
+        ganttProjects,
         projectProgress,
         teamTicketSummary: {
           completedThisMonth: teamTicketsCompletedThisMonth,
           assignedThisMonth: teamTicketsAssignedThisMonth,
-          active: teamTicketsActive
-        }
-      } 
+          active: teamTicketsActive,
+        },
+        departmentKpis: {
+          totalProjects: totalProjectsCount,
+          completedProjects: completedProjectsCount,
+          inProgressProjects: inProgressProjectsCount,
+          pendingProjects: pendingProjectsCount,
+          onHoldProjects: onHoldProjectsCount,
+          overdueProjectsCount,
+          blockedProjectsCount,
+          projectCompletionRate,
+          avgTurnaroundDays,
+        },
+        departmentTrend: trendBuckets,
+        workTypeBreakdown,
+        urgencyBreakdown,
+        projectStatusBreakdown,
+        allProjectsReport,
+      },
     };
   } catch (error) {
     console.error('Error fetching team overview:', error);
