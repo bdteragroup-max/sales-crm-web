@@ -562,8 +562,23 @@ export default function DashboardClientPage({ currentUser }: DashboardClientPage
     );
   };
 
-  // Helper for Deadline badge
-  const renderDeadlineBadge = (deadlineStr: string | null) => {
+  // Helper for Deadline / Completed badge
+  const renderDeadlineBadge = (deadlineStr: string | null, status?: string, completedAtStr?: string | null) => {
+    if (status === 'COMPLETED' && completedAtStr) {
+      const completedDate = new Date(completedAtStr);
+      const completedFormatted = completedDate.toLocaleDateString('th-TH', {
+        day: 'numeric',
+        month: 'short',
+        year: '2-digit'
+      });
+      return (
+        <span className="inline-flex items-center gap-1 text-2xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 whitespace-nowrap">
+          <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+          <span>เสร็จ: {completedFormatted}</span>
+        </span>
+      );
+    }
+
     if (!deadlineStr) {
       return (
         <span className="inline-flex items-center gap-1 text-2xs text-slate-400 whitespace-nowrap">
@@ -582,6 +597,15 @@ export default function DashboardClientPage({ currentUser }: DashboardClientPage
       month: 'short',
       year: '2-digit'
     });
+
+    if (status === 'COMPLETED') {
+      return (
+        <span className="inline-flex items-center gap-1 text-2xs text-slate-500 whitespace-nowrap">
+          <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+          <span>กำหนด: {dateFormatted}</span>
+        </span>
+      );
+    }
 
     if (diffDays < 0) {
       return (
@@ -1335,7 +1359,7 @@ export default function DashboardClientPage({ currentUser }: DashboardClientPage
                     </div>
 
                     <div className="shrink-0">
-                      {renderDeadlineBadge(project.deadline)}
+                      {renderDeadlineBadge(project.deadline, project.status, project.completedAt)}
                     </div>
                   </div>
 
@@ -1507,7 +1531,7 @@ export default function DashboardClientPage({ currentUser }: DashboardClientPage
                         </td>
 
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          {renderDeadlineBadge(project.deadline) || (
+                          {renderDeadlineBadge(project.deadline, project.status, project.completedAt) || (
                             <span className="text-2xs text-slate-400">-</span>
                           )}
                         </td>

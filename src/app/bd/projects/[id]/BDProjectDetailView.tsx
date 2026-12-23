@@ -251,6 +251,7 @@ export default function BDProjectDetailView({ id, isModal = false, onClose }: { 
       urgency: project.urgency || 'Normal',
       deadline: project.deadline ? new Date(project.deadline).toISOString().split('T')[0] : '',
       intakeDate: project.intakeDate ? new Date(project.intakeDate).toISOString().split('T')[0] : '',
+      completedAt: project.completedAt ? new Date(project.completedAt).toISOString().split('T')[0] : '',
       color: project.color || '#ffffff',
       memberIds: project.members ? project.members.map((m: any) => m.id) : []
     });
@@ -265,6 +266,12 @@ export default function BDProjectDetailView({ id, isModal = false, onClose }: { 
       urgency: editForm.urgency,
       deadline: editForm.deadline ? new Date(editForm.deadline) : null,
       intakeDate: editForm.intakeDate ? new Date(editForm.intakeDate) : null,
+      ...(project.status === 'COMPLETED' || project.completedAt || editForm.completedAt
+        ? {
+            completedAt: editForm.completedAt ? new Date(editForm.completedAt) : null,
+            ...(editForm.completedAt && project.status !== 'COMPLETED' ? { status: 'COMPLETED' } : {}),
+          }
+        : {}),
       color: editForm.color !== '#ffffff' ? editForm.color : null,
       memberIds: editForm.memberIds,
     });
@@ -566,11 +573,13 @@ export default function BDProjectDetailView({ id, isModal = false, onClose }: { 
             </div>
             <div>
               <div className="text-lg font-bold text-gray-900 mb-1 flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-600"></span>
-                {project.status === 'IN_PROGRESS' ? 'กำลังดำเนินการ' : project.status}
+                <span className={`w-2.5 h-2.5 rounded-full ${project.status === 'COMPLETED' ? 'bg-emerald-600' : 'bg-red-600'}`}></span>
+                {project.status === 'IN_PROGRESS' ? 'กำลังดำเนินการ' : project.status === 'COMPLETED' ? 'เสร็จสิ้น' : project.status === 'PENDING_REVIEW' ? 'รอตรวจสอบ' : project.status}
               </div>
               <p className="text-xs text-gray-500">
-                รับงาน: {project.intakeDate ? new Date(project.intakeDate).toLocaleDateString('th-TH') : 'ไม่ระบุ'}
+                {project.completedAt
+                  ? `เสร็จเมื่อ: ${new Date(project.completedAt).toLocaleDateString('th-TH')}`
+                  : `รับงาน: ${project.intakeDate ? new Date(project.intakeDate).toLocaleDateString('th-TH') : 'ไม่ระบุ'}`}
               </p>
             </div>
           </div>
@@ -675,6 +684,14 @@ export default function BDProjectDetailView({ id, isModal = false, onClose }: { 
                     {project.deadline ? new Date(project.deadline).toLocaleDateString('th-TH') : 'ไม่มีกำหนด'}
                   </span>
                 </div>
+                {project.completedAt && (
+                  <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-100 col-span-2">
+                    <span className="block text-[11px] font-semibold text-emerald-700 uppercase tracking-wider mb-0.5">วันที่เสร็จสิ้น (Completed Date)</span>
+                    <span className="text-xs font-semibold text-emerald-900">
+                      {new Date(project.completedAt).toLocaleDateString('th-TH')}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Project Tags Section */}
@@ -1187,6 +1204,16 @@ export default function BDProjectDetailView({ id, isModal = false, onClose }: { 
                     className="w-full border border-gray-300 rounded-xl p-2.5 text-sm focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none bg-white"
                     value={editForm.deadline}
                     onChange={e => setEditForm({...editForm, deadline: e.target.value})}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1.5">วันที่เสร็จสิ้น (Completed Date)</label>
+                  <input 
+                    type="date" 
+                    className="w-full border border-gray-300 rounded-xl p-2.5 text-sm focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none bg-white"
+                    value={editForm.completedAt || ''}
+                    onChange={e => setEditForm({...editForm, completedAt: e.target.value})}
                   />
                 </div>
 

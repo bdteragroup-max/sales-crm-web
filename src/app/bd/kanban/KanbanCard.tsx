@@ -362,6 +362,16 @@ export default function KanbanCard({ project, onClick }: Props) {
                 />
               </div>
             </div>
+          ) : project.status === 'COMPLETED' ? (
+            <div className="flex items-center gap-1 text-[10px] text-emerald-700 font-medium">
+              <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+              <span>
+                เสร็จสิ้นแล้ว
+                {project.completedAt
+                  ? ` (${new Date(project.completedAt).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })})`
+                  : ''}
+              </span>
+            </div>
           ) : (
             <div className="text-[10px] text-slate-400 italic">
               บรีฟใหม่ · รอจัดสรรขั้นตอนงาน

@@ -113,15 +113,21 @@ export async function getBDReportData(targetUserId?: string, month?: number, yea
     // Completed taskless projects for this period
     const completedTasklessThisMonth = await prisma.bDProject.count({
       where: {
-        OR: [
-          { ownerId: effectiveUserId },
-          { members: { some: { id: effectiveUserId } } },
-          { ownerId: null, requesterId: effectiveUserId }
+        AND: [
+          {
+            OR: [
+              { ownerId: effectiveUserId },
+              { members: { some: { id: effectiveUserId } } },
+              { ownerId: null, requesterId: effectiveUserId }
+            ]
+          },
+          ...(dueDateFilter
+            ? [{ OR: [{ deadline: dueDateFilter }, { deadline: null, completedAt: dueDateFilter }] }]
+            : [projectBaseFilter])
         ],
         status: 'COMPLETED',
         tasks: { none: {} },
         subProjects: { none: {} },
-        ...(dueDateFilter ? { deadline: dueDateFilter } : projectBaseFilter)
       }
     });
 
@@ -487,19 +493,27 @@ export async function getBDTeamOverview(filterOptions?: { dateType: 'ASSIGNED' |
       // Completed taskless projects for this period
       const completedTasklessThisMonth = await prisma.bDProject.count({
         where: {
-          ...userProjectFilter,
+          AND: [
+            userProjectFilter,
+            ...(dueDateFilter
+              ? [{ OR: [{ deadline: dueDateFilter }, { deadline: null, completedAt: dueDateFilter }] }]
+              : [projectBaseFilter])
+          ],
           status: 'COMPLETED',
           tasks: { none: {} },
           subProjects: { none: {} },
-          ...(dueDateFilter ? { deadline: dueDateFilter } : projectBaseFilter)
         }
       });
 
       const completedProjectsThisMonth = await prisma.bDProject.count({
         where: {
+          AND: [
+            userProjectFilter,
+            ...(dueDateFilter
+              ? [{ OR: [{ deadline: dueDateFilter }, { deadline: null, completedAt: dueDateFilter }] }]
+              : [projectBaseFilter])
+          ],
           status: 'COMPLETED',
-          ...(dueDateFilter ? { deadline: dueDateFilter } : projectBaseFilter),
-          ...userProjectFilter
         }
       });
 

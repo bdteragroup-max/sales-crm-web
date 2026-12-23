@@ -47,8 +47,10 @@ import {
   Radio,
   ExternalLink,
   Database,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { getBDWorkTypes, createBDProject, getParentBDProjects } from '@/app/actions/bd';
+import BulkExcelIntakeSection from './BulkExcelIntakeSection';
 
 interface Props {
   currentUser?: {
@@ -165,11 +167,20 @@ export default function IntakeClientPage({ currentUser }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialParentId = searchParams.get('parentId') || '';
+  const initialMode = searchParams.get('mode') === 'excel' ? 'excel' : 'single';
 
+  const [intakeMode, setIntakeMode] = useState<'single' | 'excel'>(initialMode);
   const [workTypes, setWorkTypes] = useState<any[]>([]);
   const [parentProjects, setParentProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  const toLocalDateStr = (d: Date) => {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
 
   const [formData, setFormData] = useState({
     name: '',
@@ -178,7 +189,8 @@ export default function IntakeClientPage({ currentUser }: Props) {
     customWorkType: '',
     urgency: 'Normal',
     deadline: '',
-    intakeDate: new Date().toISOString().split('T')[0],
+    intakeDate: toLocalDateStr(new Date()),
+    completedAt: '',
     parentId: initialParentId,
     color: '#ff2301',
   });
@@ -200,48 +212,64 @@ export default function IntakeClientPage({ currentUser }: Props) {
   }, []);
 
   // Load Work Types and Parent Projects
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const [workTypesRes, parentsRes] = await Promise.all([
-          getBDWorkTypes(),
-          getParentBDProjects(),
-        ]);
+  const reloadReferenceData = async () => {
+    try {
+      const [workTypesRes, parentsRes] = await Promise.all([
+        getBDWorkTypes(),
+        getParentBDProjects(),
+      ]);
 
-        if (workTypesRes.success && workTypesRes.data) {
-          setWorkTypes(workTypesRes.data);
-          if (workTypesRes.data.length > 0 && !formData.workTypeId) {
-            setFormData(prev => ({ ...prev, workTypeId: workTypesRes.data[0].id }));
-          }
+      if (workTypesRes.success && workTypesRes.data) {
+        setWorkTypes(workTypesRes.data);
+        if (workTypesRes.data.length > 0 && !formData.workTypeId) {
+          setFormData(prev => ({ ...prev, workTypeId: workTypesRes.data[0].id }));
         }
-
-        if (parentsRes.success && parentsRes.data) {
-          setParentProjects(parentsRes.data);
-        }
-      } catch (err) {
-        console.error('Error loading intake data:', err);
-      } finally {
-        setLoading(false);
       }
+
+      if (parentsRes.success && parentsRes.data) {
+        setParentProjects(parentsRes.data);
+      }
+    } catch (err) {
+      console.error('Error loading intake data:', err);
+    } finally {
+      setLoading(false);
     }
-    loadData();
+  };
+
+  useEffect(() => {
+    reloadReferenceData();
   }, []);
 
   // Preset Date Handlers
   const setQuickDeadline = (days: number) => {
     const target = new Date();
     target.setDate(target.getDate() + days);
-    setFormData(prev => ({ ...prev, deadline: target.toISOString().split('T')[0] }));
+    setFormData(prev => ({ ...prev, deadline: toLocalDateStr(target) }));
   };
 
   const setEndOfMonthDeadline = () => {
     const now = new Date();
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    setFormData(prev => ({ ...prev, deadline: endOfMonth.toISOString().split('T')[0] }));
+    setFormData(prev => ({ ...prev, deadline: toLocalDateStr(endOfMonth) }));
   };
 
   const clearDeadline = () => {
     setFormData(prev => ({ ...prev, deadline: '' }));
+  };
+
+  const setQuickCompletedDate = (offsetDays: number) => {
+    const target = new Date();
+    target.setDate(target.getDate() + offsetDays);
+    setFormData(prev => ({ ...prev, completedAt: toLocalDateStr(target) }));
+  };
+
+  const setCompletedSameAsIntake = () => {
+    if (!formData.intakeDate) return;
+    setFormData(prev => ({ ...prev, completedAt: prev.intakeDate }));
+  };
+
+  const clearCompletedDate = () => {
+    setFormData(prev => ({ ...prev, completedAt: '' }));
   };
 
   // Submit Handler
@@ -269,6 +297,7 @@ export default function IntakeClientPage({ currentUser }: Props) {
         urgency: formData.urgency,
         deadline: formData.deadline ? new Date(formData.deadline) : undefined,
         intakeDate: formData.intakeDate ? new Date(formData.intakeDate) : undefined,
+        completedAt: formData.completedAt ? new Date(formData.completedAt) : undefined,
         parentId: formData.parentId || undefined,
         color: formData.color || undefined,
       });
@@ -309,7 +338,19 @@ export default function IntakeClientPage({ currentUser }: Props) {
     return { text: `อีก ${diffDays} วัน (${dateFormatted})`, isNormal: true };
   };
 
+  const formatCompletedPreview = (completedStr: string) => {
+    if (!completedStr) return null;
+    const completed = new Date(completedStr);
+    return completed.toLocaleDateString('th-TH', {
+      day: 'numeric',
+      month: 'short',
+      year: '2-digit',
+    });
+  };
+
   const deadlineInfo = formatDeadlinePreview(formData.deadline);
+  const completedDatePreview = formatCompletedPreview(formData.completedAt);
+  const isPreCompleted = Boolean(formData.completedAt);
   const selectedWorkType = workTypes.find(wt => wt.id === formData.workTypeId);
   const selectedParent = parentProjects.find(p => p.id === formData.parentId);
 
@@ -394,23 +435,77 @@ export default function IntakeClientPage({ currentUser }: Props) {
         </div>
       </header>
 
-      {/* Main Content: 2-Column Split Layout */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
-        {error && (
-          <div className="mb-6 bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3.5 rounded-xl text-sm flex items-start gap-3 shadow-xs animate-in fade-in duration-200">
-            <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
-            <div className="flex-1 font-medium">{error}</div>
+      {/* Main Content */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+        {/* Intake Mode Switcher: Single Form vs Bulk Excel Import */}
+        <div className="mb-6 bg-white rounded-2xl border border-slate-200/80 p-2 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 w-full sm:w-auto">
             <button
               type="button"
-              onClick={() => setError('')}
-              className="text-rose-400 hover:text-rose-700 p-0.5 rounded-md"
+              onClick={() => setIntakeMode('single')}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center sm:justify-start gap-2 ${
+                intakeMode === 'single'
+                  ? 'bg-[#ff2301] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+              }`}
             >
-              <X className="w-4 h-4" />
+              <FileText className="w-4 h-4 shrink-0" />
+              <span>กรอกแบบฟอร์มทีละรายการ</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIntakeMode('excel')}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center sm:justify-start gap-2 ${
+                intakeMode === 'excel'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-emerald-50/60'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>นำเข้าหลายรายการด้วย Excel</span>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                  intakeMode === 'excel'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-emerald-100 text-emerald-700'
+                }`}
+              >
+                เทมเพลต + อัปโหลด
+              </span>
             </button>
           </div>
-        )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <p className="text-[11px] text-slate-500 px-2 hidden lg:block">
+            {intakeMode === 'excel'
+              ? 'เหมาะสำหรับลงงานย้อนหลังหลายรายการพร้อมกัน (ผสมทั้งงานที่เสร็จแล้วและยังไม่เสร็จได้)'
+              : 'ต้องการลงงานย้อนหลังหลายรายการพร้อมกัน? สลับไปโหมด "นำเข้าหลายรายการด้วย Excel"'}
+          </p>
+        </div>
+
+        {intakeMode === 'excel' ? (
+          <BulkExcelIntakeSection
+            workTypes={workTypes}
+            parentProjects={parentProjects}
+            onWorkTypesChanged={reloadReferenceData}
+          />
+        ) : (
+          <>
+            {error && (
+              <div className="mb-6 bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3.5 rounded-xl text-sm flex items-start gap-3 shadow-xs animate-in fade-in duration-200">
+                <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
+                <div className="flex-1 font-medium">{error}</div>
+                <button
+                  type="button"
+                  onClick={() => setError('')}
+                  className="text-rose-400 hover:text-rose-700 p-0.5 rounded-md"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Column: Form Fields (7 cols on lg, 8 cols on xl) */}
           <form onSubmit={handleSubmit} className="lg:col-span-7 xl:col-span-8 space-y-6">
             {/* Section 1: ข้อมูลโครงการ */}
@@ -678,7 +773,7 @@ export default function IntakeClientPage({ currentUser }: Props) {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-900">แผนเวลา & การเชื่อมโยงโครงการ (Timeline & Hierarchy)</h2>
-                  <p className="text-xs text-slate-500">กำหนดวันที่รับงาน กำหนดส่งมอบ และเลือกโครงการแม่หากเป็นงานย่อย</p>
+                  <p className="text-xs text-slate-500">กำหนดวันที่รับงาน กำหนดส่งมอบ วันที่เสร็จสิ้น (กรณีงานเสร็จก่อนส่ง) และโครงการแม่</p>
                 </div>
               </div>
 
@@ -756,6 +851,89 @@ export default function IntakeClientPage({ currentUser }: Props) {
                       </button>
                     </div>
                   </div>
+                </div>
+
+                {/* Completed Date (For work already finished before submission) */}
+                <div
+                  className={`p-4 rounded-xl border transition-all ${
+                    isPreCompleted
+                      ? 'bg-emerald-50/50 border-emerald-200'
+                      : 'bg-slate-50/60 border-slate-200/80'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 mb-2">
+                    <label className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                      <CheckCircle2
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isPreCompleted ? 'text-emerald-600' : 'text-slate-500'
+                        }`}
+                      />
+                      <span>วันที่เสร็จสิ้นงาน (Completed Date - กรณีงานเสร็จก่อนส่ง)</span>
+                    </label>
+                    {formData.completedAt && (
+                      <button
+                        type="button"
+                        onClick={clearCompletedDate}
+                        className="text-[11px] text-rose-500 hover:text-rose-700 font-medium self-start sm:self-auto"
+                      >
+                        ล้างวันที่เสร็จสิ้น
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+                    <input
+                      type="date"
+                      value={formData.completedAt}
+                      onChange={e => setFormData({ ...formData, completedAt: e.target.value })}
+                      className={`w-full text-sm border rounded-xl px-3.5 py-2.5 bg-white text-slate-900 outline-none shadow-xs transition-all ${
+                        isPreCompleted
+                          ? 'border-emerald-400 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600'
+                          : 'border-slate-200 focus:ring-2 focus:ring-[#ff2301]/20 focus:border-[#ff2301]'
+                      }`}
+                    />
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] text-slate-400 font-medium">ปุ่มลัด:</span>
+                      <button
+                        type="button"
+                        onClick={() => setQuickCompletedDate(0)}
+                        className="text-[10px] px-2.5 py-1 rounded-md bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 hover:border-emerald-200 font-medium transition-colors"
+                      >
+                        เสร็จวันนี้
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQuickCompletedDate(-1)}
+                        className="text-[10px] px-2.5 py-1 rounded-md bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 hover:border-emerald-200 font-medium transition-colors"
+                      >
+                        เมื่อวาน
+                      </button>
+                      {formData.intakeDate && (
+                        <button
+                          type="button"
+                          onClick={setCompletedSameAsIntake}
+                          className="text-[10px] px-2.5 py-1 rounded-md bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 hover:border-emerald-200 font-medium transition-colors"
+                        >
+                          วันเดียวกับวันรับเรื่อง
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isPreCompleted ? (
+                    <div className="mt-2.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-800">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>
+                        ระบุวันที่เสร็จแล้ว ({completedDatePreview}) — ระบบจะบันทึกโครงการในสถานะ{' '}
+                        <strong className="font-bold">เสร็จสิ้น (COMPLETED)</strong> ทันที
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-400 mt-1.5">
+                      เว้นว่างไว้หากเป็นงานใหม่ที่ยังไม่ได้ดำเนินการ (ระบุเฉพาะงานที่ดำเนินการเสร็จแล้วก่อนนำมาลงระบบ)
+                    </p>
+                  )}
                 </div>
 
                 {/* Parent Project Searchable Combobox */}
@@ -907,7 +1085,19 @@ export default function IntakeClientPage({ currentUser }: Props) {
             {/* Form Footer Action Buttons */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4">
               <p className="text-xs text-slate-400">
-                เมื่อกดส่งข้อมูล ระบบจะสร้างโครงการในสถานะ <span className="font-semibold text-amber-600">รอการพิจารณา</span> เพื่อให้ทีม BD ตรวจสอบ
+                {isPreCompleted ? (
+                  <>
+                    เมื่อกดส่งข้อมูล ระบบจะบันทึกโครงการในสถานะ{' '}
+                    <span className="font-semibold text-emerald-600">เสร็จสิ้น (COMPLETED)</span>{' '}
+                    ตามวันที่ระบุทันที
+                  </>
+                ) : (
+                  <>
+                    เมื่อกดส่งข้อมูล ระบบจะสร้างโครงการในสถานะ{' '}
+                    <span className="font-semibold text-amber-600">รอการพิจารณา</span>{' '}
+                    เพื่อให้ทีม BD ตรวจสอบ
+                  </>
+                )}
               </p>
 
               <div className="flex items-center gap-3 w-full sm:w-auto">
@@ -973,10 +1163,17 @@ export default function IntakeClientPage({ currentUser }: Props) {
                     </span>
                   </div>
 
-                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0 border border-amber-200 bg-amber-50 text-amber-700 flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-amber-600 shrink-0" />
-                    รอการพิจารณา
-                  </span>
+                  {isPreCompleted ? (
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0 border border-emerald-200 bg-emerald-50 text-emerald-700 flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                      เสร็จสิ้น
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0 border border-amber-200 bg-amber-50 text-amber-700 flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                      รอการพิจารณา
+                    </span>
+                  )}
                 </div>
 
                 {/* Urgency Badge (Above Title) */}
@@ -1027,8 +1224,13 @@ export default function IntakeClientPage({ currentUser }: Props) {
                     </span>
                   </div>
 
-                  {/* Deadline Badge */}
-                  {deadlineInfo ? (
+                  {/* Completed or Deadline Badge */}
+                  {isPreCompleted && completedDatePreview ? (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 bg-emerald-50 text-emerald-700 border-emerald-200 flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                      เสร็จเมื่อ {completedDatePreview}
+                    </span>
+                  ) : deadlineInfo ? (
                     <span
                       className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 ${deadlineInfo.isOverdue
                         ? 'bg-rose-50 text-rose-700 border-rose-200'
@@ -1048,7 +1250,9 @@ export default function IntakeClientPage({ currentUser }: Props) {
               </div>
 
               <p className="text-[11px] text-slate-400 text-center mt-3">
-                การ์ดนี้จะแสดงบนแดชบอร์ดโครงการ BD ทันทีหลังได้รับการอนุมัติ
+                {isPreCompleted
+                  ? 'การ์ดนี้จะแสดงในรายการโครงการที่เสร็จสิ้นบนแดชบอร์ด BD ทันทีหลังกดส่ง'
+                  : 'การ์ดนี้จะแสดงบนแดชบอร์ดโครงการ BD ทันทีหลังได้รับการอนุมัติ'}
               </p>
             </div>
 
@@ -1106,6 +1310,8 @@ export default function IntakeClientPage({ currentUser }: Props) {
             </div>
           </div>
         </div>
+        </>
+        )}
       </main>
     </div>
   );

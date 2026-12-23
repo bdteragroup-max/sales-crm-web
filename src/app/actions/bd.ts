@@ -3,6 +3,7 @@
 import prisma from "@/app/lib/db";
 import { getUser } from "@/app/lib/dal";
 import { sendPushToUser } from "@/app/lib/pushNotification";
+import { revalidatePath } from "next/cache";
 
 export async function getAllUsersForBD() {
   try {
@@ -158,6 +159,7 @@ export async function createBDProject(data: {
   deadline?: Date;
   parentId?: string;
   intakeDate?: Date;
+  completedAt?: Date;
   color?: string;
   memberIds?: string[];
 }) {
@@ -178,6 +180,8 @@ export async function createBDProject(data: {
       finalWorkTypeId = wt.id;
     }
 
+    const isAlreadyCompleted = Boolean(data.completedAt);
+
     const project = await prisma.bDProject.create({
       data: {
         name: data.name,
@@ -187,9 +191,10 @@ export async function createBDProject(data: {
         deadline: data.deadline || null,
         requesterId: user.id,
         ownerId: user.id,
-        status: 'PENDING_REVIEW',
+        status: isAlreadyCompleted ? 'COMPLETED' : 'PENDING_REVIEW',
         parentId: data.parentId || null,
         intakeDate: data.intakeDate || null,
+        completedAt: data.completedAt || null,
         color: data.color || null,
         members: {
           connect: data.memberIds?.map(id => ({ id })) || []
@@ -202,8 +207,10 @@ export async function createBDProject(data: {
       data: {
         projectId: project.id,
         userId: user.id,
-        action: 'PROJECT_CREATED',
-        details: 'Project brief submitted and is pending review.',
+        action: isAlreadyCompleted ? 'PROJECT_COMPLETED' : 'PROJECT_CREATED',
+        details: isAlreadyCompleted
+          ? 'Project brief submitted as already completed.'
+          : 'Project brief submitted and is pending review.',
       },
     });
 
@@ -1039,5 +1046,441 @@ export async function getAllBDProjects() {
   } catch (error) {
     console.error('Error fetching projects:', error);
     return { success: false, error: 'Failed to fetch projects' };
+  }
+}
+
+export interface BulkBDProjectInput {
+  name: string;
+  objective?: string;
+  workTypeName: string;
+  urgency?: string;
+  status?: string;
+  intakeDate?: string | null;
+  deadline?: string | null;
+  completedAt?: string | null;
+  parentName?: string | null;
+  parentId?: string | null;
+  color?: string | null;
+}
+
+const BD_COLOR_MAP: Record<string, string> = {
+  'แดงแบรนด์': '#ff2301',
+  'แดง': '#ff2301',
+  'น้ำเงิน': '#3b82f6',
+  'เขียวมรกต': '#10b981',
+  'เขียว': '#10b981',
+  'ม่วง': '#8b5cf6',
+  'ส้มอำพัน': '#f59e0b',
+  'ส้ม': '#f59e0b',
+  'คราม': '#6366f1',
+  'ฟ้าไซแอน': '#06b6d4',
+  'ฟ้า': '#06b6d4',
+};
+
+function resolveBDColor(raw?: string | null): string {
+  if (!raw) return '#ff2301';
+  const trimmed = raw.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed;
+  return BD_COLOR_MAP[trimmed] || '#ff2301';
+}
+
+function parseSafeDate(dateStr?: string | null): Date | null {
+  if (!dateStr) return null;
+  const d = new Date(dateStr);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+export async function generateBDIntakeExcelTemplate(): Promise<{
+  success: boolean;
+  base64?: string;
+  error?: string;
+}> {
+  try {
+    const user = await getUser();
+    if (!user) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
+    const ExcelJS = (await import('exceljs')).default;
+
+    const [workTypes, parentProjects] = await Promise.all([
+      prisma.bDWorkType.findMany({
+        select: { name: true, description: true },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.bDProject.findMany({
+        where: {
+          parentId: null,
+          status: { in: ['PENDING_REVIEW', 'IN_PROGRESS', 'ON_HOLD'] },
+        },
+        select: { name: true },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('รายการแจ้งงาน BD', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+    });
+
+    sheet.columns = [
+      { header: 'ชื่อโครงการ / คำร้องขอ *', key: 'name', width: 38 },
+      { header: 'วัตถุประสงค์ & รายละเอียดงาน', key: 'objective', width: 45 },
+      { header: 'ประเภทงาน *', key: 'workType', width: 24 },
+      { header: 'ความเร่งด่วน', key: 'urgency', width: 18 },
+      { header: 'สถานะงาน', key: 'status', width: 24 },
+      { header: 'วันที่เปิดรับเรื่อง', key: 'intakeDate', width: 20 },
+      { header: 'กำหนดส่งมอบ (Deadline)', key: 'deadline', width: 22 },
+      { header: 'วันที่เสร็จสิ้น (เว้นว่างถ้ายังไม่เสร็จ)', key: 'completedAt', width: 30 },
+      { header: 'ชื่อโครงการหลัก (ถ้าเป็นงานย่อย)', key: 'parentName', width: 30 },
+      { header: 'สีการ์ดโครงการ', key: 'color', width: 16 },
+    ];
+
+    const headerRow = sheet.getRow(1);
+    headerRow.font = { name: 'Sarabun', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF1E293B' },
+    };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    headerRow.height = 30;
+
+    // Emphasize Completed Date header in emerald tint so users spot it easily
+    const completedHeaderCell = headerRow.getCell(8);
+    completedHeaderCell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF065F46' },
+    };
+
+    const fmtDate = (offsetDays: number) => {
+      const d = new Date();
+      d.setDate(d.getDate() + offsetDays);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+
+    const wt1 = workTypes[0]?.name || 'EV';
+    const wt2 = workTypes[1]?.name || wt1;
+    const wt3 = workTypes[2]?.name || wt1;
+
+    // 3 realistic example rows (both unfinished and already-completed jobs)
+    const sampleRows = [
+      {
+        name: '[ตัวอย่าง] สำรวจพื้นที่ติดตั้งสถานีชาร์จ EV สาขาใหม่',
+        objective: 'ประเมินศักยภาพพื้นที่และกำลังไฟเพื่อเตรียมเปิดจุดชาร์จใหม่ (ตัวอย่างงานใหม่ที่ยังไม่เสร็จ)',
+        workType: wt1,
+        urgency: 'ปกติ',
+        status: 'ยังไม่เสร็จ (รอพิจารณา)',
+        intakeDate: fmtDate(0),
+        deadline: fmtDate(14),
+        completedAt: '',
+        parentName: '',
+        color: 'แดงแบรนด์',
+      },
+      {
+        name: '[ตัวอย่าง] พัฒนาแดชบอร์ดติดตามสถานะงานภายในแผนก',
+        objective: 'จัดทำหน้ากระดานติดตามความคืบหน้ารายสัปดาห์ (ตัวอย่างงานที่กำลังดำเนินการ)',
+        workType: wt2,
+        urgency: 'ด่วน',
+        status: 'กำลังดำเนินการ',
+        intakeDate: fmtDate(-5),
+        deadline: fmtDate(10),
+        completedAt: '',
+        parentName: '',
+        color: 'น้ำเงิน',
+      },
+      {
+        name: '[ตัวอย่าง] สรุปข้อมูลเปรียบเทียบคู่แข่งไตรมาสล่าสุด',
+        objective: 'รวบรวมตารางราคาและจุดเด่นคู่แข่งส่งทีมผู้บริหารเรียบร้อยแล้ว (ตัวอย่างงานที่ทำเสร็จแล้วก่อนลงระบบ)',
+        workType: wt3,
+        urgency: 'ปกติ',
+        status: 'เสร็จสิ้นแล้ว',
+        intakeDate: fmtDate(-4),
+        deadline: fmtDate(-1),
+        completedAt: fmtDate(-1),
+        parentName: '',
+        color: 'เขียวมรกต',
+      },
+    ];
+
+    sampleRows.forEach((sample) => {
+      const r = sheet.addRow(sample);
+      r.font = { name: 'Sarabun', size: 10, italic: true, color: { argb: 'FF475569' } };
+      r.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFF8FAFC' },
+      };
+    });
+
+    // Sheet 2: Reference Guide & Lookup Lists
+    const refSheet = workbook.addWorksheet('คู่มือและข้อมูลอ้างอิง', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+    });
+
+    refSheet.columns = [
+      { header: 'ประเภทงานในระบบ (Work Types)', key: 'workType', width: 28 },
+      { header: 'ความเร่งด่วน (Urgency)', key: 'urgency', width: 22 },
+      { header: 'สถานะงาน (Status)', key: 'status', width: 26 },
+      { header: 'สีการ์ดโครงการ', key: 'color', width: 18 },
+      { header: 'โครงการหลักในระบบ (Parent Projects)', key: 'parentProject', width: 34 },
+      { header: 'คำแนะนำการกรอกข้อมูล', key: 'guide', width: 65 },
+    ];
+
+    const refHeader = refSheet.getRow(1);
+    refHeader.font = { name: 'Sarabun', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    refHeader.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF0F172A' },
+    };
+    refHeader.alignment = { vertical: 'middle', horizontal: 'center' };
+    refHeader.height = 28;
+
+    const urgencies = ['ปกติ', 'ด่วน', 'ด่วนมาก'];
+    const statuses = ['ยังไม่เสร็จ (รอพิจารณา)', 'กำลังดำเนินการ', 'ระงับชั่วคราว', 'เสร็จสิ้นแล้ว'];
+    const colors = ['แดงแบรนด์', 'น้ำเงิน', 'เขียวมรกต', 'ม่วง', 'ส้มอำพัน', 'คราม', 'ฟ้าไซแอน'];
+    const guides = [
+      '1. ช่องที่มีเครื่องหมาย * (ชื่อโครงการ และ ประเภทงาน) จำเป็นต้องกรอกทุกแถว',
+      '2. กรณี "งานเสร็จแล้ว": กรอกวันที่ในช่อง "วันที่เสร็จสิ้น" (เช่น 2026-12-23 หรือ 23/12/2026 หรือ 23/12/2569) ระบบจะตั้งสถานะเป็น เสร็จสิ้น (COMPLETED) ให้อัตโนมัติ',
+      '3. กรณี "งานยังไม่เสร็จ": เว้นว่างช่อง "วันที่เสร็จสิ้น" ระบบจะสร้างตามช่องสถานะงาน (ค่าเริ่มต้นคือ รอการพิจารณา)',
+      '4. ช่อง "ประเภทงาน": เลือกจาก Dropdown หรือพิมพ์ชื่อประเภทงานใหม่เองได้ ระบบจะสร้างประเภทงานใหม่ให้อัตโนมัติ',
+      '5. รูปแบบวันที่รองรับทั้ง YYYY-MM-DD (2026-12-23), DD/MM/YYYY (23/12/2026), ปี พ.ศ. (23/12/2569) และรูปแบบวันที่ของ Excel',
+      '6. แถวที่ขึ้นต้นด้วย [ตัวอย่าง] ระบบจะติ๊กข้ามให้อัตโนมัติตอนอัปโหลด (หรือลบออกในไฟล์ก่อนอัปโหลดก็ได้)',
+    ];
+
+    const maxRefRows = Math.max(
+      workTypes.length,
+      urgencies.length,
+      statuses.length,
+      colors.length,
+      parentProjects.length,
+      guides.length
+    );
+
+    for (let i = 0; i < maxRefRows; i++) {
+      const row = refSheet.addRow({
+        workType: workTypes[i]?.name || '',
+        urgency: urgencies[i] || '',
+        status: statuses[i] || '',
+        color: colors[i] || '',
+        parentProject: parentProjects[i]?.name || '',
+        guide: guides[i] || '',
+      });
+      row.font = { name: 'Sarabun', size: 10 };
+    }
+
+    // Add non-blocking Data Validation dropdowns for rows 2..200 on Sheet 1
+    const workTypeFormula =
+      workTypes.length > 0
+        ? `'คู่มือและข้อมูลอ้างอิง'!$A$2:$A$${workTypes.length + 1}`
+        : '"EV,New Branch,Factory,Dev,Kaizen"';
+
+    for (let rowIdx = 2; rowIdx <= 200; rowIdx++) {
+      sheet.getCell(`C${rowIdx}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: [workTypeFormula],
+        showErrorMessage: false,
+      };
+      sheet.getCell(`D${rowIdx}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: ['"ปกติ,ด่วน,ด่วนมาก"'],
+        showErrorMessage: false,
+      };
+      sheet.getCell(`E${rowIdx}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: ['"ยังไม่เสร็จ (รอพิจารณา),กำลังดำเนินการ,ระงับชั่วคราว,เสร็จสิ้นแล้ว"'],
+        showErrorMessage: false,
+      };
+      sheet.getCell(`J${rowIdx}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: ['"แดงแบรนด์,น้ำเงิน,เขียวมรกต,ม่วง,ส้มอำพัน,คราม,ฟ้าไซแอน"'],
+        showErrorMessage: false,
+      };
+    }
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    return {
+      success: true,
+      base64: Buffer.from(buffer).toString('base64'),
+    };
+  } catch (error: any) {
+    console.error('Error generating BD Intake Excel template:', error);
+    return {
+      success: false,
+      error: error?.message || 'ไม่สามารถสร้างไฟล์เทมเพลต Excel ได้',
+    };
+  }
+}
+
+export async function createBulkBDProjects(items: BulkBDProjectInput[]): Promise<{
+  success: boolean;
+  createdCount?: number;
+  completedCount?: number;
+  pendingOrActiveCount?: number;
+  errors?: string[];
+  error?: string;
+}> {
+  try {
+    const user = await getUser();
+    if (!user) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return { success: false, error: 'ไม่มีรายการสำหรับนำเข้า' };
+    }
+
+    // Preload workTypes & root parent projects once
+    const [existingWorkTypes, existingRootProjects] = await Promise.all([
+      prisma.bDWorkType.findMany(),
+      prisma.bDProject.findMany({
+        where: { parentId: null },
+        select: { id: true, name: true },
+      }),
+    ]);
+
+    const workTypeByLowerName = new Map<string, { id: string; name: string }>();
+    for (const wt of existingWorkTypes) {
+      workTypeByLowerName.set(wt.name.trim().toLowerCase(), { id: wt.id, name: wt.name });
+    }
+
+    const parentByLowerName = new Map<string, string>();
+    for (const p of existingRootProjects) {
+      parentByLowerName.set(p.name.trim().toLowerCase(), p.id);
+    }
+
+    let createdCount = 0;
+    let completedCount = 0;
+    let pendingOrActiveCount = 0;
+    const errors: string[] = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const rowLabel = `รายการที่ ${i + 1}`;
+
+      try {
+        const name = (item.name || '').trim();
+        const workTypeName = (item.workTypeName || '').trim();
+
+        if (!name) {
+          errors.push(`${rowLabel}: ไม่ได้ระบุชื่อโครงการ`);
+          continue;
+        }
+        if (!workTypeName) {
+          errors.push(`${rowLabel} ("${name}"): ไม่ได้ระบุประเภทงาน`);
+          continue;
+        }
+
+        // Resolve or create workType
+        let wt = workTypeByLowerName.get(workTypeName.toLowerCase());
+        if (!wt) {
+          const createdWt = await prisma.bDWorkType.create({
+            data: { name: workTypeName },
+          });
+          wt = { id: createdWt.id, name: createdWt.name };
+          workTypeByLowerName.set(workTypeName.toLowerCase(), wt);
+        }
+
+        // Resolve parent project
+        let resolvedParentId: string | null = item.parentId || null;
+        if (!resolvedParentId && item.parentName?.trim()) {
+          resolvedParentId = parentByLowerName.get(item.parentName.trim().toLowerCase()) || null;
+        }
+
+        // Normalize urgency
+        const validUrgencies = ['Normal', 'High', 'Urgent'];
+        const urgency = validUrgencies.includes(item.urgency || '') ? (item.urgency as string) : 'Normal';
+
+        // Parse dates
+        const parsedIntakeDate = parseSafeDate(item.intakeDate) || new Date();
+        const parsedDeadline = parseSafeDate(item.deadline);
+        const parsedCompletedAt = parseSafeDate(item.completedAt);
+
+        // Determine status & completedAt (supports both finished & unfinished jobs)
+        let finalStatus = 'PENDING_REVIEW';
+        let finalCompletedAt: Date | null = null;
+
+        if (parsedCompletedAt) {
+          finalStatus = 'COMPLETED';
+          finalCompletedAt = parsedCompletedAt;
+        } else if (item.status === 'COMPLETED') {
+          finalStatus = 'COMPLETED';
+          finalCompletedAt = parsedIntakeDate;
+        } else if (item.status === 'IN_PROGRESS' || item.status === 'ON_HOLD') {
+          finalStatus = item.status;
+          finalCompletedAt = null;
+        } else {
+          finalStatus = 'PENDING_REVIEW';
+          finalCompletedAt = null;
+        }
+
+        const project = await prisma.bDProject.create({
+          data: {
+            name,
+            objective: item.objective?.trim() || null,
+            workTypeId: wt.id,
+            urgency,
+            status: finalStatus,
+            requesterId: user.id,
+            ownerId: user.id,
+            intakeDate: parsedIntakeDate,
+            deadline: parsedDeadline,
+            completedAt: finalCompletedAt,
+            parentId: resolvedParentId,
+            color: resolveBDColor(item.color),
+          },
+        });
+
+        await prisma.bDActivity.create({
+          data: {
+            projectId: project.id,
+            userId: user.id,
+            action: finalStatus === 'COMPLETED' ? 'PROJECT_COMPLETED' : 'PROJECT_CREATED',
+            details:
+              finalStatus === 'COMPLETED'
+                ? 'Imported via BD Intake Excel upload (already completed).'
+                : 'Imported via BD Intake Excel upload.',
+          },
+        });
+
+        createdCount++;
+        if (finalStatus === 'COMPLETED') {
+          completedCount++;
+        } else {
+          pendingOrActiveCount++;
+        }
+      } catch (rowErr: any) {
+        console.error(`Error importing BD row ${i + 1}:`, rowErr);
+        errors.push(`${rowLabel}: ${rowErr?.message || 'เกิดข้อผิดพลาดในการบันทึก'}`);
+      }
+    }
+
+    revalidatePath('/bd/dashboard');
+    revalidatePath('/bd/kanban');
+    revalidatePath('/bd/my-work');
+    revalidatePath('/bd/reports');
+
+    return {
+      success: true,
+      createdCount,
+      completedCount,
+      pendingOrActiveCount,
+      errors,
+    };
+  } catch (error: any) {
+    console.error('Error in createBulkBDProjects:', error);
+    return {
+      success: false,
+      error: error?.message || 'เกิดข้อผิดพลาดในการนำเข้าข้อมูลโครงการ BD',
+    };
   }
 }
