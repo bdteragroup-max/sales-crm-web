@@ -66,6 +66,7 @@ const executiveNav = [
   { icon: Boxes, label: 'ภาพรวมฝ่ายผลิต (Production Dashboard)', href: '/production/dashboard' },
   { icon: Wrench, label: 'ภาพรวมงานบริการ (Service Overview)', href: '/executive/service' },
   { icon: CalendarDays, label: 'ตารางงานช่าง (Technician Schedule)', href: '/technician/schedule' },
+  { icon: LayoutDashboard, label: 'แดชบอร์ดสรุปงานขนส่ง (Logistics Dashboard)', href: '/logistics/dashboard' },
   { icon: Truck, label: 'ศูนย์จัดการขนส่ง & คิวรถ (Logistics)', href: '/logistics' },
 
   // ── 3. Marketing & Commercial ──
@@ -192,6 +193,7 @@ const purchasingNav = [
 
 const storeNav = [
   { icon: LayoutDashboard, label: 'แดชบอร์ดสโตร์', href: '/store/dashboard' },
+  { icon: LayoutDashboard, label: 'แดชบอร์ดสรุปงานขนส่ง', href: '/logistics/dashboard' },
   { icon: Tv, label: 'บอร์ดทีวีคลัง • จัดซื้อ & ขนส่ง (TV)', href: '/tv-views/supply-chain' },
   { icon: Truck, label: 'ศูนย์จัดการขนส่ง & คิวรถ (Logistics)', href: '/logistics' },
   { icon: ShieldAlert, label: 'แจ้งเคลมสินค้า (Service Claim)', href: '/service/claims' },
@@ -204,6 +206,7 @@ const storeNav = [
 
 const storeAndPurchasingNav = [
   { icon: LayoutDashboard, label: 'แดชบอร์ดสโตร์', href: '/store/dashboard' },
+  { icon: LayoutDashboard, label: 'แดชบอร์ดสรุปงานขนส่ง', href: '/logistics/dashboard' },
   { icon: Tv, label: 'บอร์ดทีวีคลัง • จัดซื้อ & ขนส่ง (TV)', href: '/tv-views/supply-chain' },
   { icon: Truck, label: 'ศูนย์จัดการขนส่ง & คิวรถ (Logistics)', href: '/logistics' },
   { icon: ShieldAlert, label: 'แจ้งเคลมสินค้า (Service Claim)', href: '/service/claims' },
@@ -217,10 +220,12 @@ const storeAndPurchasingNav = [
 ];
 
 const logisticsNav = [
+  { icon: LayoutDashboard, label: 'แดชบอร์ดสรุปงานขนส่ง', href: '/logistics/dashboard' },
   { icon: Truck, label: 'ศูนย์ขนส่ง & ปิดทริป (Logistics)', href: '/logistics' },
   { icon: Tv, label: 'บอร์ดทีวีคลัง • จัดซื้อ & ขนส่ง (TV)', href: '/tv-views/supply-chain' },
   { icon: Package, label: 'ใบเบิก/เซ็นรับขนส่ง (Store)', href: '/store/requisitions' },
   { icon: FileSignature, label: 'ใบส่งมอบงาน (Repair Deliveries)', href: '/repair-deliveries' },
+  { icon: ShieldAlert, label: 'แจ้งสินค้าชำรุดเสียหาย (Damage Report)', href: '/damage-reports' },
   { icon: Briefcase, label: 'ระบบคิวงานแผนก', href: '/department' },
 ];
 

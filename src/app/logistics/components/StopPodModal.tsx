@@ -4,13 +4,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import SignatureCanvas from 'react-signature-canvas';
 import {
+  AlertTriangle,
   Camera,
   Check,
+  Clock,
   Eraser,
   Loader2,
   MapPin,
   PackageCheck,
   Phone,
+  ShieldCheck,
   Trash2,
   Truck,
   Upload,
@@ -21,9 +24,15 @@ import {
   completeLogisticsStopPod,
 } from '@/app/actions/logistics';
 import {
+  formatThaiDateSlash,
   LOGISTICS_SOURCE_META,
+  toBangkokDateKey,
   type LogisticsTripStopItem,
 } from '@/app/lib/logisticsTypes';
+import {
+  LOGISTICS_DAMAGE_TYPES,
+  LOGISTICS_DELAY_CATEGORIES,
+} from '@/app/lib/logisticsDashboardTypes';
 import {
   ensureUploadedMediaUrl,
   formatServerActionError,
@@ -70,6 +79,21 @@ function StopPodModalInner({
   );
   const [isUploadingPhotos, setIsUploadingPhotos] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Auto-detect if delivery is past targetDate in Asia/Bangkok
+  const isAutoLate = (() => {
+    if (!stop.targetDate) return false;
+    const targetKey = toBangkokDateKey(stop.targetDate);
+    const todayKey = toBangkokDateKey(new Date());
+    return Boolean(targetKey && todayKey && todayKey > targetKey);
+  })();
+
+  const [showDelaySection, setShowDelaySection] = useState<boolean>(isAutoLate);
+  const [delayCategory, setDelayCategory] = useState<string>('');
+  const [delayReason, setDelayReason] = useState<string>('');
+  const [hasDamage, setHasDamage] = useState<boolean>(false);
+  const [damageType, setDamageType] = useState<string>(LOGISTICS_DAMAGE_TYPES[0]);
+  const [damageNote, setDamageNote] = useState<string>('');
 
   useEffect(() => {
     const prev = document.body.style.overflow;
@@ -126,6 +150,23 @@ function StopPodModalInner({
       return;
     }
 
+    if (isAutoLate && !delayCategory && !delayReason.trim()) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'กรุณาระบุสาเหตุการจัดส่งล่าช้า',
+        text: 'รายการนี้เกินกำหนดส่งเป้าหมาย กรุณาเลือกหมวดสาเหตุหรือระบุเหตุผลความล่าช้าก่อนปิดงาน',
+      });
+      return;
+    }
+
+    if (hasDamage && !damageType && !damageNote.trim()) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'กรุณาระบุรายละเอียดความเสียหายของสินค้า',
+      });
+      return;
+    }
+
     const rawSig = sigImageUrl || extractSignatureDataUrlFromPad(sigPadRef);
     if (!rawSig && photos.length === 0 && !trackingNumber.trim()) {
       Swal.fire({
@@ -177,6 +218,11 @@ function StopPodModalInner({
         trackingNumber: trackingNumber.trim(),
         gpsLat,
         gpsLng,
+        delayCategory: showDelaySection ? delayCategory || null : null,
+        delayReason: showDelaySection ? delayReason.trim() || null : null,
+        hasDamage,
+        damageType: hasDamage ? damageType : null,
+        damageNote: hasDamage ? damageNote.trim() || null : null,
       });
 
       if (!res.success) {
@@ -481,6 +527,150 @@ function StopPodModalInner({
                   }}
                 />
                 <div className="pointer-events-none absolute bottom-3 left-6 right-6 border-b border-dashed border-slate-200" />
+              </div>
+            )}
+          </div>
+
+          {/* Goods Condition Check (สินค้าเสียหายไหม) */}
+          <div className="rounded-2xl border border-slate-200 p-3.5 space-y-3 bg-slate-50/60">
+            <label className="block text-xs font-bold text-slate-800">
+              ตรวจสอบสภาพสินค้าเมื่อส่งมอบ (สินค้าเสียหายไหม?)
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setHasDamage(false)}
+                className={`h-10 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  !hasDamage
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-400 ring-2 ring-emerald-100'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <ShieldCheck size={15} className={!hasDamage ? 'text-emerald-600' : 'text-slate-400'} />
+                <span>สมบูรณ์ปกติ / ไม่เสียหาย</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHasDamage(true)}
+                className={`h-10 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  hasDamage
+                    ? 'bg-rose-50 text-rose-800 border-rose-400 ring-2 ring-rose-100'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <AlertTriangle size={15} className={hasDamage ? 'text-rose-600' : 'text-slate-400'} />
+                <span>พบสินค้าชำรุด / เสียหาย</span>
+              </button>
+            </div>
+
+            {hasDamage && (
+              <div className="space-y-2.5 pt-1">
+                <div>
+                  <label className="block text-[11px] font-bold text-rose-800 mb-1">
+                    ลักษณะความเสียหายที่พบ *
+                  </label>
+                  <select
+                    value={damageType}
+                    onChange={(e) => setDamageType(e.target.value)}
+                    className="w-full h-10 px-3 bg-white border border-rose-300 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-rose-500"
+                  >
+                    {LOGISTICS_DAMAGE_TYPES.map((dt) => (
+                      <option key={dt} value={dt}>
+                        {dt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-rose-800 mb-1">
+                    รายละเอียดความเสียหาย / รายการที่ชำรุด
+                  </label>
+                  <input
+                    type="text"
+                    value={damageNote}
+                    onChange={(e) => setDamageNote(e.target.value)}
+                    placeholder="เช่น กล่องมุมขวาบุบ 1 กล่อง, หน้าจอมีรอยร้าว แจ้งหัวหน้างานแล้ว"
+                    className="w-full h-10 px-3 bg-white border border-rose-300 rounded-xl text-xs text-slate-900 outline-none focus:border-rose-500"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Late Delivery Reason (สาเหตุจัดส่งล่าช้า) */}
+          <div
+            className={`rounded-2xl border p-3.5 space-y-2.5 ${
+              isAutoLate || showDelaySection
+                ? 'border-amber-300 bg-amber-50/60'
+                : 'border-slate-200 bg-white'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                <Clock
+                  size={14}
+                  className={isAutoLate || showDelaySection ? 'text-amber-600' : 'text-slate-400'}
+                />
+                <span>
+                  สาเหตุการจัดส่งล่าช้า{' '}
+                  {isAutoLate && (
+                    <span className="text-rose-600">
+                      (เกินกำหนด {formatThaiDateSlash(stop.targetDate)} *)
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              {!isAutoLate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDelaySection((prev) => {
+                      if (prev) {
+                        setDelayCategory('');
+                        setDelayReason('');
+                      }
+                      return !prev;
+                    });
+                  }}
+                  className="text-[11px] font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer"
+                >
+                  {showDelaySection ? 'ยกเลิกระบุความล่าช้า' : '+ ระบุกรณีจัดส่งล่าช้า'}
+                </button>
+              )}
+            </div>
+
+            {showDelaySection && (
+              <div className="space-y-2.5 pt-1">
+                <div>
+                  <label className="block text-[11px] font-bold text-amber-900 mb-1">
+                    หมวดสาเหตุที่จัดส่งล่าช้า {isAutoLate && '*'}
+                  </label>
+                  <select
+                    value={delayCategory}
+                    onChange={(e) => setDelayCategory(e.target.value)}
+                    className="w-full h-10 px-3 bg-white border border-amber-300 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-amber-500"
+                  >
+                    <option value="">-- เลือกสาเหตุหลักของการจัดส่งล่าช้า --</option>
+                    {LOGISTICS_DELAY_CATEGORIES.map((cat) => (
+                      <option key={cat.key} value={cat.key}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-amber-900 mb-1">
+                    คำอธิบายสาเหตุเพิ่มเติม
+                  </label>
+                  <input
+                    type="text"
+                    value={delayReason}
+                    onChange={(e) => setDelayReason(e.target.value)}
+                    placeholder="เช่น ลูกค้าขอเลื่อนรับสินค้าเป็นวันถัดไป, รอของเข้าคลังช่วงเช้า"
+                    className="w-full h-10 px-3 bg-white border border-amber-300 rounded-xl text-xs text-slate-900 outline-none focus:border-amber-500"
+                  />
+                </div>
               </div>
             )}
           </div>

@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
+  BarChart3,
   Calendar,
   Car,
   CheckCircle2,
@@ -277,6 +278,15 @@ export default function LogisticsWorkspaceClient({
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          <Link
+            href="/logistics/dashboard"
+            className="h-10 px-3.5 rounded-xl border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs md:text-sm font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <BarChart3 size={16} strokeWidth={2.3} />
+            <span className="hidden sm:inline">สรุปแดชบอร์ดขนส่ง</span>
+            <span className="sm:hidden">แดชบอร์ด</span>
+          </Link>
+
           {permissions.canPlanTrips && (
             <>
               <button
@@ -482,7 +492,10 @@ export default function LogisticsWorkspaceClient({
                 </span>
               </div>
               <p className="text-[11px] font-medium text-slate-500 truncate">
-                POD ทริปของฉัน: <strong className="text-slate-700">{goldSummary.myTripStopsCompleted} จุด</strong> · เกณฑ์ SLA ทั้งทีม
+                POD ทริปของฉัน: <strong className="text-slate-700">{goldSummary.myTripStopsCompleted} จุด</strong> ·{' '}
+                <Link href="/logistics/dashboard" className="text-orange-600 font-bold hover:underline">
+                  ดูรายงานเดือนนี้ →
+                </Link>
               </p>
             </div>
             <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">

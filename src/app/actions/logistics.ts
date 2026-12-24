@@ -2043,6 +2043,7 @@ export async function signRequisitionPickupInTrip(
     });
 
     revalidatePath('/logistics');
+    revalidatePath('/logistics/dashboard');
     revalidatePath(`/logistics/trips/${stop.tripId}`);
     revalidatePath('/jobs');
     return { success: true };
@@ -2102,6 +2103,7 @@ export async function checkInLogisticsStop(
     });
 
     revalidatePath('/logistics');
+    revalidatePath('/logistics/dashboard');
     revalidatePath(`/logistics/trips/${stop.tripId}`);
     revalidatePath('/jobs');
     revalidatePath('/repair-deliveries');
@@ -2123,6 +2125,11 @@ export async function completeLogisticsStopPod(
     trackingNumber?: string;
     gpsLat?: number | null;
     gpsLng?: number | null;
+    delayCategory?: string | null;
+    delayReason?: string | null;
+    hasDamage?: boolean;
+    damageType?: string | null;
+    damageNote?: string | null;
   }
 ): Promise<{ success: boolean; syncNotice?: string; error?: string }> {
   try {
@@ -2287,7 +2294,50 @@ export async function completeLogisticsStopPod(
       }
     }
 
+    if (
+      payload.delayCategory ||
+      payload.delayReason ||
+      payload.hasDamage !== undefined
+    ) {
+      try {
+        const { upsertLogisticsDeliveryRemark } = await import('@/app/actions/logisticsDashboard');
+        const canonicalKey = stop.jobId
+          ? `JOB:${stop.jobId}`
+          : stop.requisitionId
+            ? `REQ:${stop.requisitionId}`
+            : stop.repairDeliveryId
+              ? `RD:${stop.repairDeliveryId}`
+              : `STOP:${stop.id}`;
+        const srcType = (
+          ['JOB', 'REQUISITION', 'REPAIR_DELIVERY', 'MANUAL'].includes(stop.sourceType)
+            ? stop.sourceType
+            : 'MANUAL'
+        ) as 'JOB' | 'REQUISITION' | 'REPAIR_DELIVERY' | 'MANUAL';
+
+        await upsertLogisticsDeliveryRemark({
+          deliveryKey: canonicalKey,
+          sourceType: srcType,
+          sourceId: stop.jobId || stop.requisitionId || stop.repairDeliveryId || stop.id,
+          stopId: stop.id,
+          jobId: stop.jobId,
+          requisitionId: stop.requisitionId,
+          repairDeliveryId: stop.repairDeliveryId,
+          referenceNumber: stop.referenceNumber || stop.trip.tripNumber,
+          isLateOverride:
+            payload.delayCategory || payload.delayReason ? true : null,
+          delayCategory: payload.delayCategory || null,
+          delayReason: payload.delayReason || null,
+          hasDamage: Boolean(payload.hasDamage),
+          damageType: payload.damageType || null,
+          damageNote: payload.damageNote || null,
+        });
+      } catch (remarkErr) {
+        console.warn('[completeLogisticsStopPod] save delivery remark warning:', remarkErr);
+      }
+    }
+
     revalidatePath('/logistics');
+    revalidatePath('/logistics/dashboard');
     revalidatePath(`/logistics/trips/${stop.tripId}`);
     revalidatePath('/jobs');
     revalidatePath('/department');
@@ -2336,6 +2386,7 @@ export async function markLogisticsStopIssue(
     });
 
     revalidatePath('/logistics');
+    revalidatePath('/logistics/dashboard');
     revalidatePath(`/logistics/trips/${stop.tripId}`);
     revalidatePath('/jobs');
     revalidatePath('/repair-deliveries');

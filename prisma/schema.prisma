@@ -4750,3 +4750,31 @@ model BankStatementTransaction {
   @@index([matchedJobId], map: "idx_bank_stmt_tx_job")
   @@map("bank_statement_transactions")
 }
+
+model LogisticsDeliveryRemark {
+  deliveryKey        String   @id @map("delivery_key") @db.VarChar(120)
+  sourceType         String   @map("source_type") @db.VarChar(30)
+  sourceId           String   @map("source_id")
+  stopId             String?  @map("stop_id")
+  jobId              String?  @map("job_id")
+  requisitionId      String?  @map("requisition_id")
+  repairDeliveryId   String?  @map("repair_delivery_id")
+  referenceNumber    String?  @map("reference_number") @db.VarChar(80)
+  isLateOverride     Boolean? @map("is_late_override")
+  delayCategory      String?  @map("delay_category") @db.VarChar(60)
+  delayReason        String?  @map("delay_reason") @db.Text
+  hasDamage          Boolean  @default(false) @map("has_damage")
+  damageType         String?  @map("damage_type") @db.VarChar(100)
+  damageNote         String?  @map("damage_note") @db.Text
+  damageReportCaseNo String?  @map("damage_report_case_no") @db.VarChar(80)
+  updatedById        String?  @map("updated_by_id")
+  updatedByName      String?  @map("updated_by_name") @db.VarChar(150)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([stopId], map: "idx_log_deliv_remarks_stop")
+  @@index([jobId], map: "idx_log_deliv_remarks_job")
+  @@index([requisitionId], map: "idx_log_deliv_remarks_req")
+  @@index([repairDeliveryId], map: "idx_log_deliv_remarks_rd")
+  @@map("logistics_delivery_remarks")
+}
