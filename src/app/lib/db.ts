@@ -31,9 +31,11 @@ const prismaClientSingleton = () => {
   }
   const pool = new Pool({ 
     connectionString: dbUrl || undefined,
-    max: 8, // Keep combined pool sizes (db 8 + teraDb 4 + paymentRequests 4 = 16) safely within Supabase connection_limit=20
+    max: 10, // Keep combined pool sizes (db 10 + teraDb 4 + paymentRequests 3 = 17) safely within pooler limits
     idleTimeoutMillis: 15000, // Recycle idle sockets before PgBouncer/NAT drops them silently
-    connectionTimeoutMillis: 10000, // Fail fast on stalled TCP/TLS handshakes so DAL/callers can retry on a clean socket
+    connectionTimeoutMillis: 30000, // Match pool_timeout=30s so concurrent bursts can queue cleanly without premature 10s aborts
+    query_timeout: 20000, // Evict half-open/stalled sockets at 20s (< connectionTimeoutMillis) so queued waiters get a fresh client
+    maxLifetimeSeconds: 300, // Periodically rotate pooled connections every 5 minutes
     keepAlive: true,
     keepAliveInitialDelayMillis: 5000,
     allowExitOnIdle: true,
@@ -56,11 +58,67 @@ const prismaClientSingleton = () => {
   return client
 }
 
-declare global {
-  var prisma_instance_v37: undefined | ReturnType<typeof prismaClientSingleton>
+export function isTransientDbError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  const code = typeof (error as { code?: unknown })?.code === 'string'
+    ? ((error as { code: string }).code).toLowerCase()
+    : '';
+  return (
+    msg.includes('timeout exceeded when trying to connect') ||
+    msg.includes('connection terminated') ||
+    msg.includes('query read timeout') ||
+    msg.includes('connection closed') ||
+    msg.includes('server has closed the connection') ||
+    msg.includes("can't reach database server") ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('sockettimeout') ||
+    msg.includes('too many clients') ||
+    msg.includes('toomanyconnections') ||
+    code === 'econnreset' ||
+    code === 'etimedout' ||
+    code === '53300' ||
+    code === 'p1001' ||
+    code === 'p1002' ||
+    code === 'p2024'
+  );
 }
 
-const cachedPrisma = globalThis.prisma_instance_v37;
+export async function withDbRetry<T>(
+  operation: () => Promise<T>,
+  options?: { maxAttempts?: number; baseDelayMs?: number }
+): Promise<T> {
+  const maxAttempts = options?.maxAttempts ?? 3;
+  const baseDelayMs = options?.baseDelayMs ?? 300;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastError = err;
+      if (attempt >= maxAttempts || !isTransientDbError(err)) {
+        throw err;
+      }
+      const jitter = Math.floor(Math.random() * 120);
+      await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt + jitter));
+    }
+  }
+
+  throw lastError;
+}
+
+declare global {
+  var prisma_instance_v37: undefined | ReturnType<typeof prismaClientSingleton>
+  var prisma_instance_v38: undefined | ReturnType<typeof prismaClientSingleton>
+}
+
+if (globalThis.prisma_instance_v37) {
+  globalThis.prisma_instance_v37.$disconnect?.().catch(() => {});
+  globalThis.prisma_instance_v37 = undefined;
+}
+
+const cachedPrisma = globalThis.prisma_instance_v38;
 const hasStockModels =
   cachedPrisma &&
   typeof (cachedPrisma as unknown as Record<string, unknown>).stockCategory !== 'undefined';
@@ -95,5 +153,5 @@ const prisma = isCacheCompatible ? cachedPrisma! : prismaClientSingleton();
 
 export default prisma
 
-globalThis.prisma_instance_v37 = prisma
+globalThis.prisma_instance_v38 = prisma
 

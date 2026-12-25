@@ -28,10 +28,15 @@ import {
 
 const globalForPaymentPool = globalThis as unknown as {
   paymentRequestsPool?: Pool;
+  paymentRequestsPoolV2?: Pool;
 };
 
 function getPool(): Pool {
-  if (!globalForPaymentPool.paymentRequestsPool) {
+  if (globalForPaymentPool.paymentRequestsPool) {
+    globalForPaymentPool.paymentRequestsPool.end().catch(() => {});
+    globalForPaymentPool.paymentRequestsPool = undefined;
+  }
+  if (!globalForPaymentPool.paymentRequestsPoolV2) {
     let dbUrl = process.env.DATABASE_URL;
     if (!dbUrl) {
       try {
@@ -45,10 +50,13 @@ function getPool(): Pool {
     }
     const pool = new Pool({
       connectionString: dbUrl,
-      max: 4,
+      max: 3,
       idleTimeoutMillis: 15000,
-      connectionTimeoutMillis: 10000,
+      connectionTimeoutMillis: 30000,
+      query_timeout: 20000,
+      maxLifetimeSeconds: 300,
       keepAlive: true,
+      keepAliveInitialDelayMillis: 5000,
       allowExitOnIdle: true,
     });
     pool.on('error', err => {
@@ -61,9 +69,9 @@ function getPool(): Pool {
       }
       console.warn('Unexpected error on idle client (paymentRequests pool):', err.message);
     });
-    globalForPaymentPool.paymentRequestsPool = pool;
+    globalForPaymentPool.paymentRequestsPoolV2 = pool;
   }
-  return globalForPaymentPool.paymentRequestsPool;
+  return globalForPaymentPool.paymentRequestsPoolV2;
 }
 
 export type PaymentRequestRecord = {

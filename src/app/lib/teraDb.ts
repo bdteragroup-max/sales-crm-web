@@ -29,9 +29,11 @@ const prismaClientSingleton = () => {
 
   const pool = new Pool({ 
     connectionString: dbUrl || undefined,
-    max: 4, // Share Supabase connection_limit=20 cleanly with primary Prisma pool (8) & paymentRequests (4)
+    max: 4, // Share pooler limits cleanly with primary Prisma pool (10) & paymentRequests (3)
     idleTimeoutMillis: 15000,
-    connectionTimeoutMillis: 10000,
+    connectionTimeoutMillis: 30000,
+    query_timeout: 20000,
+    maxLifetimeSeconds: 300,
     keepAlive: true,
     keepAliveInitialDelayMillis: 5000,
     allowExitOnIdle: true,
@@ -49,8 +51,15 @@ const prismaClientSingleton = () => {
   return new PrismaClient({ adapter })
 }
 
-const globalForTera = global as unknown as { tera_instance_v5: ReturnType<typeof prismaClientSingleton> }
-export const teraDb = globalForTera.tera_instance_v5 ?? prismaClientSingleton()
+const globalForTera = global as unknown as {
+  tera_instance_v5?: ReturnType<typeof prismaClientSingleton>;
+  tera_instance_v6?: ReturnType<typeof prismaClientSingleton>;
+}
+if (globalForTera.tera_instance_v5) {
+  globalForTera.tera_instance_v5.$disconnect?.().catch(() => {});
+  globalForTera.tera_instance_v5 = undefined;
+}
+export const teraDb = globalForTera.tera_instance_v6 ?? prismaClientSingleton()
 
-globalForTera.tera_instance_v5 = teraDb
+globalForTera.tera_instance_v6 = teraDb
 

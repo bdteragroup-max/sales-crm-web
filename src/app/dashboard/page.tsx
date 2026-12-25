@@ -1,6 +1,7 @@
 import React from 'react';
-import { getUser } from '@/app/lib/dal';
-import prisma from '@/app/lib/db';
+import Link from 'next/link';
+import { getUser, verifySession } from '@/app/lib/dal';
+import prisma, { isTransientDbError, withDbRetry } from '@/app/lib/db';
 import { teraDb } from '@/app/lib/teraDb';
 import DashboardClientWrapper from '@/app/components/DashboardClientWrapper';
 import { redirect } from 'next/navigation';
@@ -16,10 +17,110 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+const DASHBOARD_CONCURRENCY_LIMIT = 4;
+
+async function runThrottledWithRetry<T extends readonly (() => Promise<unknown>)[]>(
+  tasks: [...T],
+  concurrency = DASHBOARD_CONCURRENCY_LIMIT
+): Promise<{ [K in keyof T]: Awaited<ReturnType<T[K]>> }> {
+  const results = new Array(tasks.length) as unknown[];
+  let nextIdx = 0;
+
+  async function worker() {
+    while (nextIdx < tasks.length) {
+      const idx = nextIdx++;
+      results[idx] = await withDbRetry(() => tasks[idx]() as Promise<unknown>);
+    }
+  }
+
+  const workerCount = Math.min(concurrency, tasks.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results as { [K in keyof T]: Awaited<ReturnType<T[K]>> };
+}
+
+function sumNullableNumbers<T>(
+  rows: T[],
+  getter: (row: T) => number | null | undefined
+): number | null {
+  let hasValue = false;
+  let sum = 0;
+  for (const row of rows) {
+    const val = getter(row);
+    if (val !== null && val !== undefined) {
+      hasValue = true;
+      sum += Number(val);
+    }
+  }
+  return hasValue ? sum : null;
+}
+
+function groupQuotationsByKey<
+  T extends {
+    status?: string | null;
+    productType?: string | null;
+    actualClosingAmount?: number | null;
+    totalAmountBeforeVat?: number | null;
+  },
+  K extends 'status' | 'productType',
+>(
+  rows: T[],
+  key: K
+): Array<Pick<T, K> & { _sum: { actualClosingAmount: number | null; totalAmountBeforeVat: number | null }; _count: { id: number } }> {
+  const buckets = new Map<T[K], T[]>();
+  for (const row of rows) {
+    const k = row[key];
+    const bucket = buckets.get(k);
+    if (bucket) {
+      bucket.push(row);
+    } else {
+      buckets.set(k, [row]);
+    }
+  }
+  return Array.from(buckets.entries()).map(([k, group]) => ({
+    ...({ [key]: k } as Pick<T, K>),
+    _sum: {
+      actualClosingAmount: sumNullableNumbers(group, (r) => r.actualClosingAmount),
+      totalAmountBeforeVat: sumNullableNumbers(group, (r) => r.totalAmountBeforeVat),
+    },
+    _count: { id: group.length },
+  }));
+}
+
+function isNextRedirectError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const digest = (err as { digest?: unknown }).digest;
+  return typeof digest === 'string' && digest.startsWith('NEXT_REDIRECT');
+}
+
+function DashboardDbTemporaryFallback() {
+  return (
+    <main className="flex-1 overflow-y-auto bg-gray-50 flex items-center justify-center p-6">
+      <div className="bg-white border border-slate-200 rounded-3xl p-8 max-w-md w-full text-center space-y-3 shadow-sm">
+        <h1 className="text-lg font-extrabold text-slate-900">
+          ไม่สามารถเชื่อมต่อฐานข้อมูลได้ชั่วคราว
+        </h1>
+        <p className="text-xs text-slate-500 leading-relaxed">
+          ขณะนี้มีคำขอเชื่อมต่อฐานข้อมูลพร้อมกันจำนวนมาก กรุณารอสักครู่แล้วกดโหลดหน้าใหม่อีกครั้ง
+        </p>
+        <Link
+          href="/dashboard"
+          className="inline-flex items-center justify-center h-10 px-5 rounded-xl bg-[#ff2301] hover:bg-red-600 text-white text-xs font-bold transition-colors"
+        >
+          โหลดหน้าใหม่อีกครั้ง
+        </Link>
+      </div>
+    </main>
+  );
+}
+
 const dashboardStaticCache = globalThis as typeof globalThis & {
   __crmDashboardExpireSweepAt?: number;
   __crmDashboardProductTypes?: { data: string[]; expiresAt: number };
   __crmDashboardActiveRepsCount?: { count: number; expiresAt: number };
+  __crmDashboardCompanyProvinces?: {
+    data: { province: string | null; _count: { id: number } }[];
+    expiresAt: number;
+  };
 };
 const EXPIRE_SWEEP_TTL_MS = 5 * 60 * 1000;
 const STATIC_CACHE_TTL_MS = 60_000;
@@ -100,9 +201,31 @@ async function getCachedActiveRepsCount(): Promise<number> {
   return count;
 }
 
+async function getCachedCompanyProvinces(): Promise<{ province: string | null; _count: { id: number } }[]> {
+  const cached = dashboardStaticCache.__crmDashboardCompanyProvinces;
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  const rows = await prisma.company.groupBy({
+    by: ['province'],
+    _count: { id: true },
+    where: { province: { not: null } },
+  });
+  dashboardStaticCache.__crmDashboardCompanyProvinces = {
+    data: rows,
+    expiresAt: Date.now() + STATIC_CACHE_TTL_MS,
+  };
+  return rows;
+}
+
 export default async function Dashboard(props: { searchParams: Promise<{ [key: string]: string | string[] | undefined; }>; }) {
+  const session = await verifySession();
+  if (!session.isAuth) redirect('/');
+
   const user = await getUser();
-  if (!user) redirect('/');
+  if (!user) {
+    return <DashboardDbTemporaryFallback />;
+  }
 
   if (isReadOnlyExecutive(user.role)) {
     redirect('/executive/kpi');
@@ -228,12 +351,14 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
   const yoyStart = new Date(filterStart); yoyStart.setFullYear(yoyStart.getFullYear() - 1);
   const yoyEnd = new Date(filterEnd); yoyEnd.setFullYear(yoyEnd.getFullYear() - 1);
 
+  try {
   // 0. Fetch subordinates and the manager themselves to allow managers to view and select their own sales
   let salesReps: any[] = [];
   if (isManager || isSuper) {
+    const isGlobalSalesViewer = isSuper || isMarketingManager || isMarketing;
     let subEmpIds: string[] = [];
     let allSubEmpIds: string[] = [];
-    if (!isSuper) {
+    if (!isGlobalSalesViewer) {
       [subEmpIds, allSubEmpIds] = await Promise.all([
         getRecursiveSubordinateEmpIds(user.employeeId),
         getRecursiveSubordinateEmpIds(user.employeeId, { includeInactive: true }),
@@ -255,43 +380,53 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
         { role: { contains: 'โครงการ' } }]
     };
 
-    const [activeSalesReps, allTeamUsersRaw] = await Promise.all([
+    const mergedSubEmpIds = Array.from(new Set([...subEmpIds, ...allSubEmpIds]));
+    const activeSubEmpIdSet = new Set(subEmpIds);
+    const allSubEmpIdSet = new Set(allSubEmpIds);
+
+    const teamUsersFetched = await withDbRetry(() =>
       prisma.user.findMany({
         select: {
           id: true,
           fullName: true,
           role: true,
           employeeId: true,
+          isActive: true,
           employeeSale: {
             select: {
               fullName: true,
               branch: true,
               position: true,
-              department: true
-            }
-          }
+              department: true,
+            },
+          },
         },
-        where: (isSuper || isMarketingManager || isMarketing) ? {
-          isActive: true,
-          NOT: nonSalesExclusion
-        } : {
-          OR: [
-            { employeeId: { in: subEmpIds } },
-            { id: user.id }],
-          isActive: true
-        }
-      }),
-      prisma.user.findMany({
-        select: { id: true, fullName: true },
-        where: (isSuper || isMarketingManager || isMarketing) ? {
-          NOT: nonSalesExclusion
-        } : {
-          OR: [
-            { employeeId: { in: allSubEmpIds } },
-            { id: user.id }]
-        }
-      }),
-    ]);
+        where: isGlobalSalesViewer
+          ? { NOT: nonSalesExclusion }
+          : {
+              OR: [
+                { employeeId: { in: mergedSubEmpIds } },
+                { id: user.id },
+              ],
+            },
+      })
+    );
+
+    const activeSalesReps = teamUsersFetched
+      .filter((u) => {
+        if (!u.isActive) return false;
+        if (isGlobalSalesViewer) return true;
+        return u.id === user.id || (u.employeeId != null && activeSubEmpIdSet.has(u.employeeId));
+      })
+      .map(({ isActive: _isActive, ...rest }) => rest);
+
+    const allTeamUsersRaw = teamUsersFetched
+      .filter((u) => {
+        if (isGlobalSalesViewer) return true;
+        return u.id === user.id || (u.employeeId != null && allSubEmpIdSet.has(u.employeeId));
+      })
+      .map((u) => ({ id: u.id, fullName: u.fullName }));
+
     salesReps = activeSalesReps;
     (salesReps as any).__allTeamUsers = allTeamUsersRaw;
   }
@@ -398,200 +533,15 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
     ensureDefaultCompanyMonthlyTargets(refYear),
   ]);
 
-  // Parallel data fetching for all metrics
-  const [
-    quotationSummary,
-    pendingAgg,
-    prevPeriodAgg,
-    yoyPeriodAgg,
-    qtdAgg,
-    ytdAgg,
-    recentQ,
-    nextM,
-    allUsersCount,
-    monthlyTargetResult,
-    historyQuotations,
-    historyTelesales,
-    productMix,
-    analyticalData,
-    allProvincesRaw
-  ] = await Promise.all([
-    // 1. Grouped Quotation Metrics (Filtered Range)
-    prisma.quotation.groupBy({
-      by: ['status'],
-      _sum: { actualClosingAmount: true, totalAmountBeforeVat: true },
-      _count: { id: true },
-      where: getQuotationWhereClause(filterStart, filterEnd)
-    }),
-
-    // 2. Pending > 30 days
-    prisma.quotation.aggregate({
-      _sum: { totalAmountBeforeVat: true },
-      _count: { id: true },
-      where: {
-        salespersonId: { in: filterIds },
-        status: { notIn: ['เปิดบิลแล้ว', 'ปฏิเสธ-ได้ที่อื่นแล้ว', 'ปฏิเสธ-ยกเลิกสินค้า', 'ปฏิเสธ-สินค้าไม่ตรงตามความต้องการ', 'ปฏิเสธ-อื่นๆ', 'ยกเลิก-Revise', 'หมดอายุ'] },
-        OR: [
-          { quotationDate: { lt: thirtyDaysAgoFilter } },
-          { quotationDate: null, createdAt: { lt: thirtyDaysAgoFilter } }],
-
-        company: provinceCondition ? { province: provinceCondition } : undefined
-      }
-    }),
-
-    // 3. Previous Period aggregate
-    prisma.quotation.aggregate({
-      _sum: { actualClosingAmount: true, totalAmountBeforeVat: true },
-      _count: { id: true },
-      where: getQuotationWhereClause(prevPeriodStart, prevPeriodEnd)
-    }),
-
-    // 4. YoY Period aggregate
-    prisma.quotation.aggregate({
-      _sum: { actualClosingAmount: true, totalAmountBeforeVat: true },
-      _count: { id: true },
-      where: getQuotationWhereClause(yoyStart, yoyEnd)
-    }),
-
-    // 5. QTD aggregate
-    prisma.quotation.aggregate({
-      _sum: { actualClosingAmount: true, totalAmountBeforeVat: true },
-      _count: { id: true },
-      where: getQuotationWhereClause(qtdStart, filterEnd)
-    }),
-
-    // 6. YTD aggregate
-    prisma.quotation.aggregate({
-      _sum: { actualClosingAmount: true, totalAmountBeforeVat: true },
-      _count: { id: true },
-      where: getQuotationWhereClause(ytdStart, filterEnd)
-    }),
-
-    // 7. Recent activities
-    prisma.quotation.findMany({
-      take: 5,
-      orderBy: { createdAt: 'desc' },
-      where: getQuotationWhereClause(filterStart, filterEnd),
-      include: { company: true }
-    }),
-
-    // 8. Next meetings
-    prisma.telesale.findMany({
-      where: {
-        userId: { in: filterIds },
-        lastMeetingDate: { gte: filterStart, lte: filterEnd },
-        company: provinceCondition ? { province: provinceCondition } : undefined
-      },
-      take: 4,
-      orderBy: { lastMeetingDate: 'asc' },
-      include: { company: true }
-    }),
-
-    // 9. Users count
-    isManager ? prisma.user.count({ where: { isActive: true, employeeSale: { teamLeader: user.fullName }, id: { not: user.id } } }) : Promise.resolve(1),
-
-    // 10. Monthly Targets (Fetch for entire year to calculate QTD/YTD targets)
-    (prisma as any)['monthlyTarget'] ? (prisma as any)['monthlyTarget'].findMany({
-      where: {
-        year: { in: [refYear, filterStart.getFullYear(), filterStart.getFullYear() - 1, prevPeriodStart.getFullYear()] },
-        OR: [
-          { userId: { in: filterIds } },
-          { userId: null }]
-
-      }
-    }) : Promise.resolve([]),
-
-    // 11. History Quotations
-    prisma.quotation.findMany({
-      where: getQuotationWhereClause(filterStart, filterEnd),
-      select: {
-        id: true,
-        createdAt: true,
-        status: true,
-        actualClosingAmount: true,
-        totalAmountBeforeVat: true,
-        salespersonId: true,
-        billingDate: true,
-        poDate: true,
-        quotationDate: true,
-        productType: true,
-        followUp1: true,
-        followUp2: true,
-        followUp3: true,
-        followUp4: true,
-      }
-    }),
-
-    // 12. History Telesales
-    prisma.telesale.findMany({
-      where: {
-        userId: { in: filterIds },
-        OR: [
-          {
-            callDate: { gte: filterStart, lte: filterEnd }
-          },
-          {
-            callDate: null,
-            createdAt: { gte: filterStart, lte: filterEnd }
-          }],
-
-        company: province ? { province } : undefined
-      },
-      select: {
-        id: true,
-        createdAt: true,
-        callDate: true,
-        lastMeetingDate: true,
-        userId: true,
-        callStatus: true,
-        callOutcome: true,
-        forwardTo: true,
-        companyId: true
-      }
-    }),
-
-    // 13. Product Mix (supporting fallbacks for null billing/PO dates)
-    prisma.quotation.groupBy({
-      by: ['productType'],
-      _sum: { actualClosingAmount: true, totalAmountBeforeVat: true },
-      _count: { id: true },
-      where: getQuotationWhereClause(filterStart, filterEnd)
-    }),
-
-    // 14. Detailed Analytical Data (supporting fallbacks for null billing/PO dates)
-    prisma.quotation.findMany({
-      where: getQuotationWhereClause(filterStart, filterEnd),
-      include: {
-        company: true,
-        contact: true,
-        salesperson: {
-          include: {
-            employeeSale: true
-          }
-        }
-      }
-    }),
-
-    // 15. Count of companies grouped by province for potential and filter list
-    prisma.company.groupBy({
-      by: ['province'],
-      _count: { id: true },
-      where: { province: { not: null } }
-    })
-  ]);
-
-  const cleanProvincesSet = new Set<string>();
-  const totalCompaniesMap: Record<string, number> = {};
-
-  allProvincesRaw.forEach(p => {
-    let clean = p.province?.trim() || '';
-    if (PROVINCE_MAPPING[clean]) clean = PROVINCE_MAPPING[clean];
-    if (clean) {
-      cleanProvincesSet.add(clean);
-      totalCompaniesMap[clean] = (totalCompaniesMap[clean] || 0) + p._count.id;
-    }
-  });
-  const allProvinces = Array.from(cleanProvincesSet).map(p => ({ province: p })).sort((a, b) => a.province.localeCompare(b.province, 'th'));
+  const targetYearsToFetch = Array.from(
+    new Set([
+      refYear,
+      refYear - 1,
+      filterStart.getFullYear(),
+      filterStart.getFullYear() - 1,
+      prevPeriodStart.getFullYear(),
+    ])
+  );
 
   const filteredSalesRepsForExpenses = salesReps.filter((r: any) => filterIds.includes(r.id));
   const hrBranchesForExpenses = Array.from(new Set(filteredSalesRepsForExpenses.map((r: any) => r.hrBranch || 'Head Office')));
@@ -612,195 +562,321 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
     ? Array.from(new Set([...subordinateIds, user.id]))
     : [user.id];
 
-  // Wave 2A (max 5 concurrent queries to respect DB pool size)
+  // Throttled data fetching (max 4 concurrent queries + transient DB retry)
   const [
+    analyticalData,
+    pendingAgg,
+    yoyPeriodAgg,
+    qtdAgg,
+    ytdAgg,
+    nextM,
+    monthlyTargetResult,
+    historyTelesales,
+    allProvincesRaw,
     prevPeriodQuotations,
     allTimeWonQuotations,
-    sixMonthTargets,
     teamTelesalesBenchmark,
     companyClosedQuotations,
-  ] = await Promise.all([
-    // 16 & 19. Previous Period Quotations (Sales Cycle & Flow Benchmarks + MoM overlay)
-    prisma.quotation.findMany({
-      where: getQuotationWhereClause(prevPeriodStart, prevPeriodEnd),
-      select: {
-        createdAt: true,
-        status: true,
-        actualClosingAmount: true,
-        totalAmountBeforeVat: true,
-        billingDate: true,
-        poDate: true,
-        updatedAt: true,
-        quotationDate: true,
-      },
-    }),
-    // 17. All-time Won Quotations for Customer Lifetime Analytics (CLV, At-Risk, New vs Existing)
-    prisma.quotation.findMany({
-      where: {
-        salespersonId: { in: filterIds },
-        OR: [
-          { status: 'เปิดบิลแล้ว' },
-          { status: { startsWith: 'PO' } },
-        ],
-      },
-      select: {
-        id: true,
-        companyId: true,
-        actualClosingAmount: true,
-        totalAmountBeforeVat: true,
-        billingDate: true,
-        createdAt: true,
-        productType: true,
-        salespersonId: true,
-        company: { select: { companyName: true, province: true } },
-      },
-      orderBy: { createdAt: 'asc' },
-    }),
-    // 18. MonthlyTargets for last 6 months (Forecast Accuracy)
-    (prisma as any)['monthlyTarget']
-      ? (prisma as any)['monthlyTarget'].findMany({
-          where: {
-            year: { in: [refYear, refYear - 1] },
-            OR: [{ userId: { in: filterIds } }, { userId: null }],
-          },
-        })
-      : Promise.resolve([]),
-    // 20. Team-wide Telesales Benchmarks
-    prisma.telesale.findMany({
-      where: {
-        OR: [
-          { callDate: { gte: filterStart, lte: filterEnd } },
-          { callDate: null, createdAt: { gte: filterStart, lte: filterEnd } },
-        ],
-        company: provinceCondition ? { province: provinceCondition } : undefined,
-      },
-      select: {
-        companyId: true,
-        callStatus: true,
-        callOutcome: true,
-        forwardTo: true,
-        createdAt: true,
-        callDate: true,
-      },
-    }),
-    // 21. Company-wide Closed Quotations (for sales cycle fallbacks & Win Rate benchmarks, supporting null date fallbacks)
-    prisma.quotation.findMany({
-      where: {
-        OR: [
-          {
-            status: 'เปิดบิลแล้ว',
-            OR: [
-              { billingDate: { gte: filterStart, lte: filterEnd } },
-              { billingDate: null, poDate: { gte: filterStart, lte: filterEnd } },
-              { billingDate: null, poDate: null, quotationDate: { gte: filterStart, lte: filterEnd } },
-              { billingDate: null, poDate: null, quotationDate: null, updatedAt: { gte: filterStart, lte: filterEnd } },
-            ],
-          },
-          {
-            status: { startsWith: 'PO' },
-            OR: [
-              { poDate: { gte: filterStart, lte: filterEnd } },
-              { poDate: null, quotationDate: { gte: filterStart, lte: filterEnd } },
-              { poDate: null, quotationDate: null, updatedAt: { gte: filterStart, lte: filterEnd } },
-            ],
-          },
-          {
-            status: { in: ['ปฏิเสธ-ได้ที่อื่นแล้ว', 'ปฏิเสธ-ยกเลิกสินค้า', 'ปฏิเสธ-สินค้าไม่ตรงตามความต้องการ', 'ปฏิเสธ-อื่นๆ', 'ยกเลิก-Revise'] },
-            OR: [
-              { quotationDate: { gte: filterStart, lte: filterEnd } },
-              { quotationDate: null, updatedAt: { gte: filterStart, lte: filterEnd } },
-            ],
-          },
-        ],
-        company: provinceCondition ? { province: provinceCondition } : undefined,
-      },
-      select: {
-        createdAt: true,
-        status: true,
-        billingDate: true,
-        poDate: true,
-        quotationDate: true,
-        updatedAt: true,
-        productType: true,
-      },
-    }),
-  ]);
-
-  // Share the merged Q16 + Q19 result
-  const prevPeriodHistoryQuotations = prevPeriodQuotations;
-
-  // Wave 2B (parallelized remaining analytics + cached lookups)
-  const [
     telesalesKPIsResult,
-    ordersAgg,
     jobsAgg,
     allActiveQuotations,
     branchExpensesRaw,
     allProductTypes,
     totalActiveRepsCount,
-  ] = await Promise.all([
-    // 22. Telesales KPIs
-    prisma.telesalesKPI.findMany({
-      where: {
-        month: refMonth + 1,
-        year: refYear,
-        OR: [{ userId: { in: filterIds } }, { userId: null }],
-      },
-    }),
-    // 23. Orders tracking metrics
-    prisma.order.groupBy({
-      by: ['status'],
-      _sum: { value: true },
-      _count: { id: true },
-      where: {
-        company: provinceCondition ? { province: provinceCondition } : undefined,
-        OR: [],
-      },
-    }),
-    // 24. Jobs tracking metrics
-    prisma.job.groupBy({
-      by: ['currentStep'],
-      _count: { id: true },
-      where: {
-        OR: [
-          ...(jobOwnerNames.length > 0 ? [{ sellerName: { in: jobOwnerNames } }] : []),
-          ...(jobOwnerIds.length > 0 ? [{ quotation: { salespersonId: { in: jobOwnerIds } } }] : []),
-          { sellerName: null },
-          { sellerName: "" },
-        ],
-      },
-    }),
-    // 25. All Active Quotations (for Aging Deals, independent of date filter)
-    prisma.quotation.findMany({
-      where: {
-        salespersonId: { in: filterIds },
-        company: provinceCondition ? { province: provinceCondition } : undefined,
-        status: { in: ['เสนอราคา', 'อยู่ระหว่างพิจารณา / รอการตัดสินใจ', 'รอใบประเมินราคา', 'รอจัดทำ PO', 'รอปิดการขาย (รอชำระเงิน/PO)', 'PO แล้วรอสินค้า', 'PO แล้วรอมัดจำ', 'PO แล้วรอเงินโอน'] },
-      },
-      include: {
-        company: true,
-        salesperson: {
-          include: {
-            employeeSale: true,
+  ] = await runThrottledWithRetry([
+    // 1. Filtered Quotations (single source for analyticalData, historyQuotations, recentQ, quotationSummary, productMix)
+    () =>
+      prisma.quotation.findMany({
+        where: getQuotationWhereClause(filterStart, filterEnd),
+        orderBy: { createdAt: 'desc' },
+        include: {
+          company: true,
+        },
+      }),
+
+    // 2. Pending > 30 days
+    () =>
+      prisma.quotation.aggregate({
+        _sum: { totalAmountBeforeVat: true },
+        _count: { id: true },
+        where: {
+          salespersonId: { in: filterIds },
+          status: { notIn: ['เปิดบิลแล้ว', 'ปฏิเสธ-ได้ที่อื่นแล้ว', 'ปฏิเสธ-ยกเลิกสินค้า', 'ปฏิเสธ-สินค้าไม่ตรงตามความต้องการ', 'ปฏิเสธ-อื่นๆ', 'ยกเลิก-Revise', 'หมดอายุ'] },
+          OR: [
+            { quotationDate: { lt: thirtyDaysAgoFilter } },
+            { quotationDate: null, createdAt: { lt: thirtyDaysAgoFilter } },
+          ],
+          company: provinceCondition ? { province: provinceCondition } : undefined,
+        },
+      }),
+
+    // 3. YoY Period aggregate
+    () =>
+      prisma.quotation.aggregate({
+        _sum: { actualClosingAmount: true, totalAmountBeforeVat: true },
+        _count: { id: true },
+        where: getQuotationWhereClause(yoyStart, yoyEnd),
+      }),
+
+    // 4. QTD aggregate
+    () =>
+      prisma.quotation.aggregate({
+        _sum: { actualClosingAmount: true, totalAmountBeforeVat: true },
+        _count: { id: true },
+        where: getQuotationWhereClause(qtdStart, filterEnd),
+      }),
+
+    // 5. YTD aggregate
+    () =>
+      prisma.quotation.aggregate({
+        _sum: { actualClosingAmount: true, totalAmountBeforeVat: true },
+        _count: { id: true },
+        where: getQuotationWhereClause(ytdStart, filterEnd),
+      }),
+
+    // 6. Next meetings
+    () =>
+      prisma.telesale.findMany({
+        where: {
+          userId: { in: filterIds },
+          lastMeetingDate: { gte: filterStart, lte: filterEnd },
+          company: provinceCondition ? { province: provinceCondition } : undefined,
+        },
+        take: 4,
+        orderBy: { lastMeetingDate: 'asc' },
+        include: { company: true },
+      }),
+
+    // 7. Monthly Targets (covers QTD/YTD + 6-month Forecast Accuracy in 1 query)
+    () =>
+      (prisma as any)['monthlyTarget']
+        ? (prisma as any)['monthlyTarget'].findMany({
+            where: {
+              year: { in: targetYearsToFetch },
+              OR: [{ userId: { in: filterIds } }, { userId: null }],
+            },
+          })
+        : Promise.resolve([]),
+
+    // 8. History Telesales
+    () =>
+      prisma.telesale.findMany({
+        where: {
+          userId: { in: filterIds },
+          OR: [
+            { callDate: { gte: filterStart, lte: filterEnd } },
+            { callDate: null, createdAt: { gte: filterStart, lte: filterEnd } },
+          ],
+          company: province ? { province } : undefined,
+        },
+        select: {
+          id: true,
+          createdAt: true,
+          callDate: true,
+          lastMeetingDate: true,
+          userId: true,
+          callStatus: true,
+          callOutcome: true,
+          forwardTo: true,
+          companyId: true,
+        },
+      }),
+
+    // 9. Count of companies grouped by province (cached 60s)
+    () => getCachedCompanyProvinces(),
+
+    // 10. Previous Period Quotations (shared for prevPeriodAgg + Sales Cycle & Flow Benchmarks + MoM overlay)
+    () =>
+      prisma.quotation.findMany({
+        where: getQuotationWhereClause(prevPeriodStart, prevPeriodEnd),
+        select: {
+          createdAt: true,
+          status: true,
+          actualClosingAmount: true,
+          totalAmountBeforeVat: true,
+          billingDate: true,
+          poDate: true,
+          updatedAt: true,
+          quotationDate: true,
+        },
+      }),
+
+    // 11. All-time Won Quotations for Customer Lifetime Analytics (CLV, At-Risk, New vs Existing)
+    () =>
+      prisma.quotation.findMany({
+        where: {
+          salespersonId: { in: filterIds },
+          OR: [{ status: 'เปิดบิลแล้ว' }, { status: { startsWith: 'PO' } }],
+        },
+        select: {
+          id: true,
+          companyId: true,
+          actualClosingAmount: true,
+          totalAmountBeforeVat: true,
+          billingDate: true,
+          createdAt: true,
+          productType: true,
+          salespersonId: true,
+          company: { select: { companyName: true, province: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+
+    // 12. Team-wide Telesales Benchmarks
+    () =>
+      prisma.telesale.findMany({
+        where: {
+          OR: [
+            { callDate: { gte: filterStart, lte: filterEnd } },
+            { callDate: null, createdAt: { gte: filterStart, lte: filterEnd } },
+          ],
+          company: provinceCondition ? { province: provinceCondition } : undefined,
+        },
+        select: {
+          companyId: true,
+          callStatus: true,
+          callOutcome: true,
+          forwardTo: true,
+          createdAt: true,
+          callDate: true,
+        },
+      }),
+
+    // 13. Company-wide Closed Quotations (for sales cycle fallbacks & Win Rate benchmarks)
+    () =>
+      prisma.quotation.findMany({
+        where: {
+          OR: [
+            {
+              status: 'เปิดบิลแล้ว',
+              OR: [
+                { billingDate: { gte: filterStart, lte: filterEnd } },
+                { billingDate: null, poDate: { gte: filterStart, lte: filterEnd } },
+                { billingDate: null, poDate: null, quotationDate: { gte: filterStart, lte: filterEnd } },
+                { billingDate: null, poDate: null, quotationDate: null, updatedAt: { gte: filterStart, lte: filterEnd } },
+              ],
+            },
+            {
+              status: { startsWith: 'PO' },
+              OR: [
+                { poDate: { gte: filterStart, lte: filterEnd } },
+                { poDate: null, quotationDate: { gte: filterStart, lte: filterEnd } },
+                { poDate: null, quotationDate: null, updatedAt: { gte: filterStart, lte: filterEnd } },
+              ],
+            },
+            {
+              status: { in: ['ปฏิเสธ-ได้ที่อื่นแล้ว', 'ปฏิเสธ-ยกเลิกสินค้า', 'ปฏิเสธ-สินค้าไม่ตรงตามความต้องการ', 'ปฏิเสธ-อื่นๆ', 'ยกเลิก-Revise'] },
+              OR: [
+                { quotationDate: { gte: filterStart, lte: filterEnd } },
+                { quotationDate: null, updatedAt: { gte: filterStart, lte: filterEnd } },
+              ],
+            },
+          ],
+          company: provinceCondition ? { province: provinceCondition } : undefined,
+        },
+        select: {
+          createdAt: true,
+          status: true,
+          billingDate: true,
+          poDate: true,
+          quotationDate: true,
+          updatedAt: true,
+          productType: true,
+        },
+      }),
+
+    // 14. Telesales KPIs
+    () =>
+      prisma.telesalesKPI.findMany({
+        where: {
+          month: refMonth + 1,
+          year: refYear,
+          OR: [{ userId: { in: filterIds } }, { userId: null }],
+        },
+      }),
+
+    // 15. Jobs tracking metrics
+    () =>
+      prisma.job.groupBy({
+        by: ['currentStep'],
+        _count: { id: true },
+        where: {
+          OR: [
+            ...(jobOwnerNames.length > 0 ? [{ sellerName: { in: jobOwnerNames } }] : []),
+            ...(jobOwnerIds.length > 0 ? [{ quotation: { salespersonId: { in: jobOwnerIds } } }] : []),
+            { sellerName: null },
+            { sellerName: '' },
+          ],
+        },
+      }),
+
+    // 16. All Active Quotations (for Aging Deals & Pending POs, independent of date filter)
+    () =>
+      prisma.quotation.findMany({
+        where: {
+          salespersonId: { in: filterIds },
+          company: provinceCondition ? { province: provinceCondition } : undefined,
+          status: { in: ['เสนอราคา', 'อยู่ระหว่างพิจารณา / รอการตัดสินใจ', 'รอใบประเมินราคา', 'รอจัดทำ PO', 'รอปิดการขาย (รอชำระเงิน/PO)', 'PO แล้วรอสินค้า', 'PO แล้วรอมัดจำ', 'PO แล้วรอเงินโอน'] },
+        },
+        include: {
+          company: { select: { companyName: true } },
+          salesperson: {
+            select: {
+              fullName: true,
+              isActive: true,
+              employeeSale: { select: { teamLeader: true } },
+            },
           },
         },
-      },
-    }),
-    // Branch Expenses for filtered reps/branches
-    prisma.branchExpense.findMany({
-      where: {
-        date: { gte: expenseFilterStart, lte: expenseFilterEnd },
-        OR: [
-          { salespersonId: { in: filterIds } },
-          { branch: { in: hrBranchesForExpenses } },
-        ],
-      },
-    }),
-    // All Product Types (cached 60s)
-    getCachedProductTypes(),
-    // Active rep headcount (cached 60s)
-    getCachedActiveRepsCount(),
+      }),
+
+    // 17. Branch Expenses for filtered reps/branches
+    () =>
+      prisma.branchExpense.findMany({
+        where: {
+          date: { gte: expenseFilterStart, lte: expenseFilterEnd },
+          OR: [
+            { salespersonId: { in: filterIds } },
+            { branch: { in: hrBranchesForExpenses } },
+          ],
+        },
+      }),
+
+    // 18. All Product Types (cached 60s)
+    () => getCachedProductTypes(),
+
+    // 19. Active rep headcount (cached 60s)
+    () => getCachedActiveRepsCount(),
   ]);
+
+  // Derive previously separate duplicate queries directly in memory with identical SQL semantics
+  const recentQ = analyticalData.slice(0, 5);
+  const historyQuotations = analyticalData;
+  const quotationSummary = groupQuotationsByKey(analyticalData, 'status');
+  const productMix = groupQuotationsByKey(analyticalData, 'productType');
+  const prevPeriodAgg = {
+    _sum: {
+      actualClosingAmount: sumNullableNumbers(prevPeriodQuotations, (q) => q.actualClosingAmount),
+      totalAmountBeforeVat: sumNullableNumbers(prevPeriodQuotations, (q) => q.totalAmountBeforeVat),
+    },
+    _count: { id: prevPeriodQuotations.length },
+  };
+  const prevPeriodHistoryQuotations = prevPeriodQuotations;
+  const sixMonthTargets = monthlyTargetResult;
+  const ordersAgg: { status: string; _sum: { value: number | null }; _count: { id: number } }[] = [];
+
+  const cleanProvincesSet = new Set<string>();
+  const totalCompaniesMap: Record<string, number> = {};
+
+  allProvincesRaw.forEach(p => {
+    let clean = p.province?.trim() || '';
+    if (PROVINCE_MAPPING[clean]) clean = PROVINCE_MAPPING[clean];
+    if (clean) {
+      cleanProvincesSet.add(clean);
+      totalCompaniesMap[clean] = (totalCompaniesMap[clean] || 0) + p._count.id;
+    }
+  });
+  const allProvinces = Array.from(cleanProvincesSet).map(p => ({ province: p })).sort((a, b) => a.province.localeCompare(b.province, 'th'));
 
   const activeUnexpiredQuotations = allActiveQuotations.filter((q) => {
     if (q.status === 'หมดอายุ') return false;
@@ -2008,5 +2084,14 @@ export default async function Dashboard(props: { searchParams: Promise<{ [key: s
 
       </Suspense>
     </main>);
-
+  } catch (err) {
+    if (isNextRedirectError(err)) {
+      throw err;
+    }
+    console.error('[Dashboard] Failed to load dashboard metrics:', err);
+    if (isTransientDbError(err)) {
+      return <DashboardDbTemporaryFallback />;
+    }
+    return <DashboardDbTemporaryFallback />;
+  }
 }
